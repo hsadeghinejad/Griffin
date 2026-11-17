@@ -13,6 +13,7 @@ import {
 import { ToolCard } from "./Tool.jsx";
 import { formatAnsweredAt, formatDuration, splitRun, toolProps, WorkLog } from "./Work.jsx";
 import { textDir } from "../dir.js";
+import { breakInlineLists, continueList } from "../lists.js";
 import { DirBlock } from "./DirBlock.jsx";
 import { Dialog } from "radix-ui";
 import { filesLine, rewindChoices, textBackToBox } from "../rewind.js";
@@ -1061,7 +1062,7 @@ function MarkdownText({ text, status, compact = false }) {
   return (
     <div className={`sd-block ${compact ? "leading-7" : "g-answer leading-8"} [&_pre]:my-2`} dir={dir}>
       <Streamdown dir={dir} BlockComponent={DirBlock} plugins={plugins} controls={controls} isAnimating={status?.type === "running"} shikiTheme={shikiTheme} translations={answerLabels}>
-        {text}
+        {breakInlineLists(text)}
       </Streamdown>
     </div>
   );
@@ -1527,10 +1528,29 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
     setText([text, boxText.current].filter((s) => s?.trim()).join("\n"));
     focusInput();
   };
+  // The list step at the caret, written as typing is (one undo step) or through the box's text.
+  const continueListAt = (box) => {
+    if (!box) return false;
+    const step = continueList(box.value, box.selectionStart, box.selectionEnd);
+    if (!step) return false;
+    box.setSelectionRange(step.from, step.to);
+    const typed = step.insert ? document.execCommand?.("insertText", false, step.insert) : step.from === step.to || document.execCommand?.("delete");
+    if (!typed) {
+      setText(box.value.slice(0, step.from) + step.insert + box.value.slice(step.to));
+      requestAnimationFrame(() => box.setSelectionRange(step.caret, step.caret));
+    }
+    return true;
+  };
   // Only quotes in the box (a reply with nothing typed): the composer itself cannot send an empty
   // box, so Enter (Ctrl+Enter on a phone) sends them here; Ctrl/⌘+Shift+Enter sends them «فوری».
   const onInputKey = (event) => {
     if (event.key !== "Enter" || event.nativeEvent?.isComposing) return;
+    // A list line: Enter (or the new-line Shift+Enter) starts the next item instead of sending; on
+    // an empty item it ends the list. Ctrl/⌘+Enter still sends; the «/» and @ lists took theirs first.
+    if (!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey && !shiftEnterSends(touch, event) && continueListAt(event.currentTarget)) {
+      event.preventDefault();
+      return;
+    }
     // ENTER_KEY=shiftEnter: the library's Enter is off, so Shift+Enter sends the box from here.
     if (shiftEnterSends(touch, event) && !quotesOnly) {
       if (!composerText.trim() && !hasAttached) return;
