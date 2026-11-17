@@ -4,7 +4,7 @@
 // this UI runs on the official install's data and those settings are shared with griffin.shcn.ir.
 // Kept in its own file so merges from upstream touch as little of the maker's code as possible.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArchiveRestore, ChevronDown, Plus, Search, Settings2, X } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, Pin, PinOff, Plus, Search, Settings2, X } from "lucide-react";
 import { api, navigate } from "../api.js";
 import { readSetting, writeSetting } from "../brand.js";
 import { textDir } from "../dir.js";
@@ -157,6 +157,19 @@ export function CleanList({ chats, archived = [], loading = false, failed = fals
       }),
     );
   };
+  // The row's pin (owner 2026-11-17): the server's own pin (PATCH pinned, shared with griffin.shcn.ir). A pinned chat
+  // sits in «سنجاق‌شده» on top, in a fixed order (when it was made), on every day, until it is unpinned.
+  const [pinFlip, setPinFlip] = useState({});
+  const setPinned = (chat, value) => {
+    setPinFlip((f) => ({ ...f, [chat.id]: value }));
+    api(`/api/chats/${chat.id}`, { method: "PATCH", body: { pinned: value } }).catch(() =>
+      setPinFlip((f) => {
+        const next = { ...f };
+        delete next[chat.id];
+        return next;
+      }),
+    );
+  };
   const mine = (c) => !c.global && (c.source || "manual") === "manual";
   const { own, done } = useMemo(() => {
     const live = [];
@@ -166,17 +179,22 @@ export function CleanList({ chats, archived = [], loading = false, failed = fals
       if (!mine(c) || seen.has(c.id)) continue; // a chat between two reads can sit in both lists
       seen.add(c.id);
       const isArchived = c.id in flipped ? flipped[c.id] : Boolean(c.archived || archived.includes(c));
-      (isArchived ? gone : live).push(isArchived === Boolean(c.archived) ? c : { ...c, archived: isArchived });
+      const isPinned = c.id in pinFlip ? pinFlip[c.id] : Boolean(c.pinned);
+      const row = isArchived === Boolean(c.archived) && isPinned === Boolean(c.pinned) ? c : { ...c, archived: isArchived, pinned: isPinned };
+      (isArchived ? gone : live).push(row);
     }
     return { own: live, done: gone };
-  }, [chats, archived, flipped]);
+  }, [chats, archived, flipped, pinFlip]);
   const q = query.trim();
   const found = useMemo(() => (q ? searchChats([...own, ...done], query, bodyHits.q === q ? bodyHits.hits : null) : null), [own, done, query, q, bodyHits]);
-  const { today, earlier } = useMemo(() => {
-    const split = splitToday(own, { activeId, back });
+  const { pinned, today, earlier } = useMemo(() => {
+    const born = (c) => new Date(c.createdAt || 0).getTime() || 0;
+    const pins = own.filter((c) => c.pinned).sort((a, b) => born(a) - born(b) || String(a.id).localeCompare(String(b.id)));
+    const split = splitToday(own.filter((c) => !c.pinned), { activeId, back });
     const later = [...split.earlier, ...done.map((c) => (c.archived ? c : { ...c, archived: true }))].sort((a, b) => stamp(b) - stamp(a));
-    return { today: split.today, earlier: later };
+    return { pinned: pins, today: split.today, earlier: later };
   }, [own, done, activeId, back, seenVersion]);
+  const rowActions = { onArchive: setArchived, onPin: setPinned };
 
   const open = (id) => {
     navigate(id);
@@ -209,10 +227,17 @@ export function CleanList({ chats, archived = [], loading = false, failed = fals
 
       <nav className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-2" aria-label={t("گفتگوها")}>
         {found ? (
-          <Rows chats={found} activeId={activeId} onOpen={open} onArchive={setArchived} />
+          <Rows chats={found} activeId={activeId} onOpen={open} {...rowActions} />
         ) : (
           <>
-            <Rows chats={today} activeId={activeId} onOpen={open} onArchive={setArchived} />
+            {pinned.length ? (
+              <>
+                <p className="gc-label">{t("سنجاق‌شده")}</p>
+                <Rows chats={pinned} activeId={activeId} onOpen={open} {...rowActions} />
+                {today.length ? <div className="gc-gap" /> : null}
+              </>
+            ) : null}
+            <Rows chats={today} activeId={activeId} onOpen={open} {...rowActions} />
             {earlier.length ? (
               <>
                 <button type="button" onClick={toggleMore} className="gc-more press" aria-expanded={more}>
@@ -220,12 +245,12 @@ export function CleanList({ chats, archived = [], loading = false, failed = fals
                   <span className="text-xs opacity-70">{num(earlier.length)}</span>
                   <ChevronDown className={`size-4 shrink-0 transition-transform ${more ? "rotate-180" : ""}`} />
                 </button>
-                {more ? <Rows chats={earlier} activeId={activeId} onOpen={open} onArchive={setArchived} /> : null}
+                {more ? <Rows chats={earlier} activeId={activeId} onOpen={open} {...rowActions} /> : null}
               </>
             ) : null}
           </>
         )}
-        <ListStatus loading={loading && !chats.length} failed={failed} onRetry={onRetry} empty={!(found ? found.length : today.length + earlier.length)}>
+        <ListStatus loading={loading && !chats.length} failed={failed} onRetry={onRetry} empty={!(found ? found.length : pinned.length + today.length + earlier.length)}>
           <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t("گفتگویی نیست.")}</p>
         </ListStatus>
       </nav>
@@ -233,17 +258,17 @@ export function CleanList({ chats, archived = [], loading = false, failed = fals
   );
 }
 
-function Rows({ chats, activeId, onOpen, onArchive }) {
+function Rows({ chats, activeId, onOpen, onArchive, onPin }) {
   return (
     <ul className="space-y-px">
       {chats.map((chat) => (
-        <Row key={chat.id} chat={chat} active={chat.id === activeId} onOpen={onOpen} onArchive={onArchive} />
+        <Row key={chat.id} chat={chat} active={chat.id === activeId} onOpen={onOpen} onArchive={onArchive} onPin={onPin} />
       ))}
     </ul>
   );
 }
 
-function Row({ chat, active, onOpen, onArchive }) {
+function Row({ chat, active, onOpen, onArchive, onPin }) {
   const dot = dotOf(chat);
   const unread = isUnread(chat);
   const title = chat.title || t("گفتگوی بی‌نام");
@@ -271,6 +296,18 @@ function Row({ chat, active, onOpen, onArchive }) {
         >
           <span className="min-w-0 flex-1 truncate" dir={textDir(title)}>{title}</span>
         </a>
+        {chat.archived ? null : (
+          <button
+            type="button"
+            className="gc-pin"
+            data-on={chat.pinned || undefined}
+            onClick={() => onPin(chat, !chat.pinned)}
+            title={chat.pinned ? t("برداشتن سنجاق") : t("سنجاق کردن")}
+            aria-label={chat.pinned ? t("برداشتن سنجاق «{title}»", { title }) : t("سنجاق کردن «{title}»", { title })}
+          >
+            {chat.pinned ? <PinOff className="size-3.5" aria-hidden /> : <Pin className="size-3.5" aria-hidden />}
+          </button>
+        )}
       </div>
       {chat.searchSnippet ? <SearchSnippet chat={chat} onOpen={onOpen} /> : null}
     </li>

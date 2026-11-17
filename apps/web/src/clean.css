@@ -32,7 +32,7 @@
 .gc-row:hover { background: var(--gc-hover); }
 .gc-row[data-active] { background: var(--gc-active); font-weight: 600; }
 .gc-row[data-unread] { font-weight: 700; }
-.gc-link { display: flex; flex: 1; min-width: 0; align-items: center; align-self: stretch; padding-block: 6px; padding-inline: 4px 10px; }
+.gc-link { display: flex; flex: 1; min-width: 0; align-items: center; align-self: stretch; padding-block: 6px; padding-inline: 4px 6px; }
 
 /* The dot's place: the dot, and on hover (or keyboard focus) the archive / restore button. */
 .gc-slot {
@@ -44,6 +44,18 @@
 .gc-row:hover .gc-slot-icon, .gc-slot:focus-visible .gc-slot-icon { display: block; }
 .gc-row:hover .gc-slot .gc-dot, .gc-slot:focus-visible .gc-dot { display: none; }
 .gc-slot:hover { background: var(--gc-active); color: var(--foreground); }
+
+/* The row's pin, at its end: on hover (always on a touch screen, faintly). No CSS transform (see .gc-slot). */
+.gc-pin {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; margin-inline-end: 4px; border-radius: 8px;
+  color: var(--muted-foreground); visibility: hidden;
+}
+.gc-row:hover .gc-pin, .gc-pin:focus-visible { visibility: visible; }
+.gc-pin:hover { background: var(--gc-active); color: var(--foreground); }
+@media (hover: none) { .gc-pin { visibility: visible; opacity: 0.45; } }
+.gc-label { padding: 4px 10px 2px; font-size: 11.5px; font-weight: 600; color: var(--muted-foreground); }
+.gc-gap { height: 10px; }
 
 .gc-dot { flex: none; width: 8px; height: 8px; border-radius: 9999px; }
 .gc-dot-ask { background: #f97316; }
