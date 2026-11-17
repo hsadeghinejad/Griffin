@@ -37,6 +37,7 @@ import { chatDragProps, groupDragProps, useSectionDrop } from "./SidebarDrag.jsx
 import { NavLauncher, NavSlot, PaletteKey, PinnedRow, SectionMenuFoot, SectionMenuItems, navStyleOf, useSections } from "./SectionNav.jsx";
 import { num, t, isRtl } from "../i18n.js";
 import { askConfirm, askPrompt } from "../dialog.jsx";
+import { CLEAN_SIDEBAR, CleanList, CleanTopButtons } from "./CleanSidebar.jsx"; // Shecan fork: simple list
 
 const isUnread = (chat) => isUnreadChat(chat, seenOf(chat.id));
 
@@ -63,6 +64,9 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
   const listSource = flags.oneList && (activeSource === "job" || activeSource === "peer") ? "manual" : activeSource;
   const section = sectionOfPage(page) || (!page && listSource && SECTIONS[listSource] ? listSource : "manual");
   const oneList = flags.oneList && (section === "manual" || section === "job" || section === "peer");
+  // Shecan fork: under the Griffin look the simple list (title + dot, today, «بیشتر») replaces the sections and
+  // tabs; the sections move to the profile menu (SectionMenuItems), «+» and settings sit at the top.
+  const clean = CLEAN_SIDEBAR && !k && !flags.oneList;
   const inbox = useInbox(); // «جدید» counts what waits for the owner (the home-page board)
 
   // A new chat, in a group when it comes from that group's «+».
@@ -78,7 +82,7 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
   // «فضای کار» and the top sections (which sections: «بازارچه»; how: Settings → «ظاهر»), the same in both
   // lists. «فضای کار» (was «جدید» with a robot, a colleague 2026-10-24) and its «+» both open the home page:
   // what waits for the owner above, a new chat's box below.
-  const nav = {
+  const nav = clean ? { top: null, sections: null } : {
     top: (
       <div className="mt-2 flex items-center gap-1 px-2">
         <div className="min-w-0 flex-1">
@@ -125,6 +129,7 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
           </a>
         )}
         <AgentPicker agent={agent} onChange={(id) => (onAgentChange?.(id), onClose?.())} onAdd={() => go("/agents/new")} className={k ? "min-w-[10rem]" : "min-w-[11rem]"} />
+        {clean ? <CleanTopButtons onNewChat={onNewChat} onClose={onClose} /> : null}
         {navStyleOf(flags) === "launcher" ? <NavLauncher go={go} activeSection={oneList ? sectionOfPage(page) : section} /> : null}
         {onHide ? (
           <button type="button" onClick={onHide} className={k ? "kc-icon-btn ms-auto hidden shrink-0 md:inline-flex" : "ms-auto hidden shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex"} aria-label={t("پنهان کردن فهرست گفتگوها")} title={t("پنهان کردن فهرست گفتگوها (Ctrl+B یا ⌘B)")}>
@@ -138,7 +143,9 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
         ) : null}
       </div>
 
-      {oneList ? (
+      {clean && section === "manual" ? (
+        <CleanList chats={chats} loading={loading} failed={failed} onRetry={onRetry} activeId={activeId} onClose={onClose} />
+      ) : oneList ? (
         <OneList chats={chats} archived={archived} groups={groups} looseAt={looseAt} loading={loading} failed={failed} onRetry={onRetry} onNewChat={onNewChat} activeId={activeId} onClose={onClose} nav={nav} karsara={k} />
       ) : (
         <TabList

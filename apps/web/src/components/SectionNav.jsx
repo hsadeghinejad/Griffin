@@ -7,6 +7,7 @@
 //   menu     — inside the user menu, and Ctrl/⌘+K finds one by name.
 // The items, their order (dragged, drag.js) and the active one are the same in all of them.
 import { useEffect, useRef, useState } from "react";
+import { CLEAN_SIDEBAR } from "../clean-flag.js";
 import { Dialog, Popover } from "radix-ui";
 import { Command } from "cmdk";
 import { AlarmClock, ChevronUp, Command as CommandIcon, Grip, MessageCircle, MessageSquare, PanelLeftClose, Pin, PinOff, Plus, Radar, Search, Settings2, Store, TerminalSquare, Users } from "lucide-react";
@@ -295,7 +296,7 @@ export function NavRail() {
 export function SectionMenuItems({ onPick, rowClass, iconClass = "size-4 text-muted-foreground" }) {
   const { flags, items, moduleSection } = useSections();
   const hashSection = useHashSection();
-  if (navStyleOf(flags) !== "menu") return null;
+  if (navStyleOf(flags) !== "menu" && !CLEAN_SIDEBAR) return null; // Shecan fork: the sections live in this menu
   const active = moduleSection || hashSection;
   return (
     <>

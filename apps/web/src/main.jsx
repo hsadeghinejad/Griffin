@@ -8,6 +8,7 @@ import { GuestChat } from "./Guest.jsx";
 import { guestToken } from "./guest.js";
 import "./styles.css";
 import "./karsara.css";
+import "./clean.css"; // Shecan fork: Open WebUI look
 import { applyDocumentLang } from "./i18n.js";
 import { BRAND, applyCachedBrand, loadBrand } from "./brand.js";
 import { startVersionWatch } from "./new-version.js";

@@ -1,0 +1,64 @@
+/* Shecan fork (griffin-dev.shcn.ir): the Open WebUI look for the Griffin skin (owner 2026-11-17, mock-up v4) —
+   a soft grey sidebar with borderless rounded rows, a pill composer, the owner's messages in a grey bubble.
+   Only under data-look="griffin"; the Karsara skin is untouched. Rows: components/CleanSidebar.jsx. */
+[data-look="griffin"] {
+  --gc-side: color-mix(in oklab, var(--background) 94%, var(--foreground) 6%);
+  --gc-hover: color-mix(in oklab, var(--background) 88%, var(--foreground) 12%);
+  --gc-active: color-mix(in oklab, var(--background) 84%, var(--foreground) 16%);
+}
+[data-look="griffin"] .g-sidebar { background: var(--gc-side); }
+[data-look="griffin"] .g-sidebar .g-user-bar { background: transparent; }
+[data-look="griffin"] .g-sidebar .g-user-bar:hover { background: var(--gc-hover); }
+
+.gc-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; border-radius: 10px;
+  color: var(--muted-foreground);
+}
+.gc-icon-btn:hover { background: var(--gc-hover); color: var(--foreground); }
+
+.gc-search {
+  border-radius: 12px;
+  color: var(--muted-foreground);
+}
+.gc-search:hover, .gc-search:focus-within { background: var(--gc-hover); }
+
+.gc-row {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 34px; padding: 6px 10px;
+  border-radius: 12px;
+  font-size: 13.5px; color: var(--foreground);
+}
+.gc-row:hover { background: var(--gc-hover); }
+.gc-row[data-active] { background: var(--gc-active); font-weight: 600; }
+.gc-row[data-unread] { font-weight: 700; }
+
+.gc-dot { flex: none; width: 8px; height: 8px; border-radius: 9999px; }
+.gc-dot-ask { background: #f97316; }
+.gc-dot-ok { background: #22c55e; }
+.gc-dot-bad { background: #ef4444; }
+.gc-dot-run { background: #525252; animation: gc-pulse 1.6s ease-in-out infinite; }
+.dark .gc-dot-run { background: #a3a3a3; }
+@keyframes gc-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .gc-dot-run { animation: none; } }
+
+.gc-more {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  margin-top: 6px; padding: 7px 10px;
+  border-radius: 12px;
+  font-size: 13px; color: var(--muted-foreground);
+}
+.gc-more:hover { background: var(--gc-hover); color: var(--foreground); }
+
+/* The composer as a pill; the owner's own messages in a soft grey bubble. */
+[data-look="griffin"] .composer-box.g-composer {
+  border-radius: 28px;
+  border-color: var(--border);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.05);
+}
+[data-look="griffin"] .composer-box.g-composer:focus-within { border-color: color-mix(in oklab, var(--border) 60%, var(--foreground) 40%); }
+[data-look="griffin"] .g-user-bubble {
+  border-radius: 24px;
+  background: var(--gc-hover);
+  color: var(--foreground);
+}
