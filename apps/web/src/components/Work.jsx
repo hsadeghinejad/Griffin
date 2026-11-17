@@ -6,6 +6,7 @@ import { ToolCard, stepLine, stepTitle } from "./Tool.jsx";
 import { locale, num, t } from "../i18n.js";
 import { useFlag, useLook } from "../ui-prefs.js";
 import { groupLabel, groupNow, groupWork } from "../work-groups.js";
+import { CLEAN_SIDEBAR } from "../clean-flag.js"; // Shecan fork
 
 // Tools whose output is the answer itself; they stay visible outside the collapsed work log.
 // send_to_person: every message that reached a colleague keeps its «📤» card in sight; owner_task:
@@ -95,10 +96,12 @@ export function WorkLog({ run, parts, renderText, renderReasoning }) {
   const karsara = useLook() === "karsara";
   // Folded by default, also while running (like Claude): the head says in one line
   // what the agent is doing right now. «مراحل کار باز، هنگام اجرا» (ui-prefs.js) keeps it open instead.
-  const openWhileRunning = useFlag("workLogOpen");
+  // Shecan fork (owner 2026-11-17, «مثل کلاد دسکتاپ»): on griffin-dev the whole work — steps and the narration
+  // between them — folds under one closed row, each step closed inside it, whatever the shared flags say.
+  const openWhileRunning = useFlag("workLogOpen") && !CLEAN_SIDEBAR;
   // «روایت بین مراحل» (like Claude Desktop): the agent's narration stays on the page and only the
   // steps between two narrations fold, each group on its own.
-  const inline = useFlag("workInline");
+  const inline = useFlag("workInline") && !CLEAN_SIDEBAR;
   const expanded = open ?? (openWhileRunning ? running : false);
   if (!parts.length) return null;
 
@@ -106,7 +109,9 @@ export function WorkLog({ run, parts, renderText, renderReasoning }) {
   const thoughts = parts.filter((p) => p.type === "reasoning").length;
   const seconds = run.endedAt && run.startedAt ? Math.max(1, Math.round((new Date(run.endedAt) - new Date(run.startedAt)) / 1000)) : null;
   const summary = [
-    seconds ? t("{duration} کار", { duration: formatDuration(seconds, { compact: true }) }) : running ? t("در حال کار") : t("کار"),
+    CLEAN_SIDEBAR
+      ? running ? t("در حال بررسی") : seconds ? t("بررسی · {duration}", { duration: formatDuration(seconds, { compact: true }) }) : t("بررسی")
+      : seconds ? t("{duration} کار", { duration: formatDuration(seconds, { compact: true }) }) : running ? t("در حال کار") : t("کار"),
     tools ? t("{n} ابزار", { n: num(tools) }) : null,
     thoughts ? t("{n} فکر", { n: num(thoughts) }) : null,
   ].filter(Boolean).join(" · ");
