@@ -21,6 +21,17 @@ export { CLEAN_SIDEBAR } from "../clean-flag.js"; // on: replaces the tabbed lis
 const isUnread = (chat) => isUnreadChat(chat, seenOf(chat.id));
 const stamp = (chat) => new Date(chat.updatedAt || chat.createdAt || 0).getTime() || 0;
 const MORE_KEY = "griffin-dev.sidebar.more";
+// Chats brought back from the archive: the server keeps their old updatedAt (db.mjs updateChat), so without this an
+// old chat would land under «بیشتر» again. Kept in this browser until the chat is archived again.
+const BACK_KEY = "griffin-dev.sidebar.restored";
+const readBack = () => {
+  try {
+    return new Set(JSON.parse(readSetting(BACK_KEY, "[]")));
+  } catch {
+    return new Set();
+  }
+};
+const writeBack = (set) => writeSetting(BACK_KEY, JSON.stringify([...set].slice(-200)));
 
 /**
  * The dot: orange waits for the owner, dark grey is at work, red failed, green has a reply not yet read. A read
@@ -40,7 +51,7 @@ export function dotOf(chat) {
  * Today's chats on top; anything older that still needs the owner, is at work, is pinned or is on screen stays
  * there too, so nothing pressing hides under «بیشتر». Newest first.
  */
-export function splitToday(list, { activeId = null, now = Date.now() } = {}) {
+export function splitToday(list, { activeId = null, now = Date.now(), back = new Set() } = {}) {
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
   const from = start.getTime();
@@ -48,7 +59,7 @@ export function splitToday(list, { activeId = null, now = Date.now() } = {}) {
   const earlier = [];
   for (const chat of [...list].sort((a, b) => stamp(b) - stamp(a))) {
     const tone = dotOf(chat).tone;
-    const keep = stamp(chat) >= from || chat.id === activeId || chat.pinned || tone === "ask" || tone === "run";
+    const keep = stamp(chat) >= from || chat.id === activeId || chat.pinned || back.has(chat.id) || tone === "ask" || tone === "run";
     (keep ? today : earlier).push(chat);
   }
   return { today, earlier };
@@ -127,8 +138,16 @@ export function CleanList({ chats, archived = [], loading = false, failed = fals
   // the same on griffin.shcn.ir and every device; an archived chat sits under «بیشتر» with a button to bring it back.
   // The flip shows at once; the next list read confirms it.
   const [flipped, setFlipped] = useState({});
+  const [back, setBack] = useState(readBack);
   const setArchived = (chat, value) => {
     setFlipped((f) => ({ ...f, [chat.id]: value }));
+    setBack((b) => {
+      const next = new Set(b);
+      if (value) next.delete(chat.id);
+      else next.add(chat.id);
+      writeBack(next);
+      return next;
+    });
     api(`/api/chats/${chat.id}`, { method: "PATCH", body: { archived: value } }).catch(() =>
       setFlipped((f) => {
         const next = { ...f };
@@ -153,10 +172,10 @@ export function CleanList({ chats, archived = [], loading = false, failed = fals
   const q = query.trim();
   const found = useMemo(() => (q ? searchChats([...own, ...done], query, bodyHits.q === q ? bodyHits.hits : null) : null), [own, done, query, q, bodyHits]);
   const { today, earlier } = useMemo(() => {
-    const split = splitToday(own, { activeId });
+    const split = splitToday(own, { activeId, back });
     const later = [...split.earlier, ...done.map((c) => (c.archived ? c : { ...c, archived: true }))].sort((a, b) => stamp(b) - stamp(a));
     return { today: split.today, earlier: later };
-  }, [own, done, activeId, seenVersion]);
+  }, [own, done, activeId, back, seenVersion]);
 
   const open = (id) => {
     navigate(id);
@@ -227,33 +246,31 @@ function Row({ chat, active, onOpen, onArchive }) {
   const dot = dotOf(chat);
   const unread = isUnread(chat);
   const title = chat.title || t("گفتگوی بی‌نام");
+  const label = chat.archived ? t("برگرداندن «{title}» از بایگانی", { title }) : t("کارم تمام شد: بایگانی «{title}»", { title });
+  const Icon = chat.archived ? ArchiveRestore : Archive;
   return (
-    <li className="gc-row-wrap">
-      <a
-        href={`#/c/${chat.id}`}
-        data-active={active || undefined}
-        data-unread={unread || undefined}
-        aria-current={active ? "page" : undefined}
-        onClick={(event) => {
-          if (!isPlainClick(event)) return;
-          event.preventDefault();
-          onOpen(chat.id);
-        }}
-        className="gc-row press"
-        title={dot.tone === "none" ? title : `${title} · ${dot.label}`}
-      >
-        {dot.tone === "none" ? <span className="gc-dot" aria-hidden /> : <span className={`gc-dot gc-dot-${dot.tone}`} role="img" aria-label={dot.label} />}
-        <span className="min-w-0 flex-1 truncate" dir={textDir(title)}>{title}</span>
-      </a>
-      <button
-        type="button"
-        className="gc-archive press"
-        onClick={() => onArchive(chat, !chat.archived)}
-        title={chat.archived ? t("برگرداندن از بایگانی") : t("کارم تمام شد: بایگانی")}
-        aria-label={chat.archived ? t("برگرداندن «{title}» از بایگانی", { title }) : t("بایگانی «{title}»", { title })}
-      >
-        {chat.archived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
-      </button>
+    <li>
+      {/* The dot's place is the archive button (owner 2026-11-17): the dot, and on hover the archive icon. No CSS
+          transform on it — the maker's :active scale would replace it and move the button out from under the pointer. */}
+      <div className="gc-row" data-active={active || undefined} data-unread={unread || undefined}>
+        <button type="button" className="gc-slot" onClick={() => onArchive(chat, !chat.archived)} title={label} aria-label={label}>
+          {dot.tone === "none" ? <span className="gc-dot" aria-hidden /> : <span className={`gc-dot gc-dot-${dot.tone}`} aria-hidden />}
+          <Icon className="gc-slot-icon size-4" aria-hidden />
+        </button>
+        <a
+          href={`#/c/${chat.id}`}
+          aria-current={active ? "page" : undefined}
+          onClick={(event) => {
+            if (!isPlainClick(event)) return;
+            event.preventDefault();
+            onOpen(chat.id);
+          }}
+          className="gc-link"
+          title={dot.tone === "none" ? title : `${title} · ${dot.label}`}
+        >
+          <span className="min-w-0 flex-1 truncate" dir={textDir(title)}>{title}</span>
+        </a>
+      </div>
       {chat.searchSnippet ? <SearchSnippet chat={chat} onOpen={onOpen} /> : null}
     </li>
   );
