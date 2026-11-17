@@ -48,6 +48,7 @@ import { answerItems, chapterAnchor } from "../chat-tools.js";
 import { ChapterDivider, ChapterToc, ChatSuggestions, SuggestionCard } from "./ChatTools.jsx";
 import { tr } from "../fill.js";
 import { useFlag, useLook, useUiPrefs } from "../ui-prefs.js";
+import { CLEAN_SIDEBAR } from "../clean-flag.js"; // Shecan fork
 import { MessageBoundary } from "../boundary.js";
 import { useAutosize } from "../autosize.js";
 import { escCancels } from "../keys.js";
@@ -260,7 +261,9 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
   // «کارهای منتظر شما و در جریان» off (ui-prefs.js): Karsara's centred home page — the blurb, the
   // setup card and the composer in the middle, no board.
   const karsara = useLook() === "karsara";
-  const homeBoard = useFlag("homeBoard");
+  // Shecan fork (owner 2026-11-17): the new-chat page is minimal like Claude Desktop — no board, whatever the
+  // shared flag says (griffin.shcn.ir keeps it).
+  const homeBoard = useFlag("homeBoard") && !CLEAN_SIDEBAR;
   const docked = showHero && !compact && homeBoard;
   const composerProps = { agentLabel, mode, model, agent, onModeChange, onModelChange, effort, onEffortChange, top: composerTop, compact, placeholder };
   // A chat opens at its end in the frame it first draws, not at its top and then a jump down.
@@ -322,7 +325,7 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
 // docked: the composer is in the page's footer (ThreadBody), so the hero leaves its slot empty.
 function WelcomeHero({ agent, agentLabel, recentTitles, onSuggestion, mode, model, onModeChange, onModelChange, effort, onEffortChange, top, compact, board, docked = false }) {
   const meta = agentMeta(agent);
-  const homeBoard = useFlag("homeBoard");
+  const homeBoard = useFlag("homeBoard") && !CLEAN_SIDEBAR; // Shecan fork: see ThreadBody
   const suggestions = useMemo(
     () => pickSuggestions(agent, { count: 4, recentTitles, salt: String(recentTitles[0] || "") }),
     [agent, recentTitles],
@@ -347,6 +350,20 @@ function WelcomeHero({ agent, agentLabel, recentTitles, onSuggestion, mode, mode
   const bottom = board && !compact ? board.bottom : null;
 
   // Board off: one quiet line, what is not connected yet, the composer. No glyph, no pills, no motion.
+  // Shecan fork: Claude Desktop's new chat — the agent's mark and one greeting, what is not connected yet, the
+  // composer. Nothing else.
+  if (!homeBoard && CLEAN_SIDEBAR) {
+    return (
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 py-6">
+        <h2 className="flex items-center justify-center gap-3 text-center text-3xl font-normal tracking-tight text-foreground/90" dir="rtl">
+          <AgentGlyph id={agent} className="size-9" />
+          <span>{t("امروز روی چی کار کنیم؟")}</span>
+        </h2>
+        {compact ? null : <SetupCard />}
+        {composer}
+      </div>
+    );
+  }
   if (!homeBoard) {
     return (
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 py-6">
