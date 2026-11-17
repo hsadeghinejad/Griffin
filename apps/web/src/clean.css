@@ -33,6 +33,19 @@
 .gc-row[data-active] { background: var(--gc-active); font-weight: 600; }
 .gc-row[data-unread] { font-weight: 700; }
 
+/* The row's archive button: on a computer it shows on hover/focus, on a touch screen always. */
+.gc-row-wrap { position: relative; }
+.gc-row-wrap .gc-row { padding-inline-end: 38px; }
+.gc-archive {
+  position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%);
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; border-radius: 8px;
+  color: var(--muted-foreground); opacity: 0;
+}
+.gc-archive:hover { background: var(--gc-active); color: var(--foreground); }
+.gc-row-wrap:hover .gc-archive, .gc-archive:focus-visible { opacity: 1; }
+@media (hover: none) { .gc-archive { opacity: 0.7; } }
+
 .gc-dot { flex: none; width: 8px; height: 8px; border-radius: 9999px; }
 .gc-dot-ask { background: #f97316; }
 .gc-dot-ok { background: #22c55e; }

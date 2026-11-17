@@ -4,7 +4,7 @@
 // this UI runs on the official install's data and those settings are shared with griffin.shcn.ir.
 // Kept in its own file so merges from upstream touch as little of the maker's code as possible.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Plus, Search, Settings2, X } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, Plus, Search, Settings2, X } from "lucide-react";
 import { api, navigate } from "../api.js";
 import { readSetting, writeSetting } from "../brand.js";
 import { textDir } from "../dir.js";
@@ -91,7 +91,7 @@ export function CleanTopButtons({ onNewChat, onClose }) {
   );
 }
 
-export function CleanList({ chats, loading = false, failed = false, onRetry = null, activeId, onClose }) {
+export function CleanList({ chats, archived = [], loading = false, failed = false, onRetry = null, activeId, onClose }) {
   const [query, setQuery] = useState("");
   const [more, setMore] = useState(() => readSetting(MORE_KEY, "") === "open");
   const seenVersion = useSeenVersion(); // read state changes the dots
@@ -123,10 +123,40 @@ export function CleanList({ chats, loading = false, failed = false, onRetry = nu
     };
   }, [query]);
 
-  const own = useMemo(() => chats.filter((c) => !c.global && (c.source || "manual") === "manual"), [chats]);
+  // «کارم تموم شد» (owner 2026-11-17): the row's archive button. The server's own archive (PATCH archived), so it is
+  // the same on griffin.shcn.ir and every device; an archived chat sits under «بیشتر» with a button to bring it back.
+  // The flip shows at once; the next list read confirms it.
+  const [flipped, setFlipped] = useState({});
+  const setArchived = (chat, value) => {
+    setFlipped((f) => ({ ...f, [chat.id]: value }));
+    api(`/api/chats/${chat.id}`, { method: "PATCH", body: { archived: value } }).catch(() =>
+      setFlipped((f) => {
+        const next = { ...f };
+        delete next[chat.id];
+        return next;
+      }),
+    );
+  };
+  const mine = (c) => !c.global && (c.source || "manual") === "manual";
+  const { own, done } = useMemo(() => {
+    const live = [];
+    const gone = [];
+    const seen = new Set();
+    for (const c of [...chats, ...archived]) {
+      if (!mine(c) || seen.has(c.id)) continue; // a chat between two reads can sit in both lists
+      seen.add(c.id);
+      const isArchived = c.id in flipped ? flipped[c.id] : Boolean(c.archived || archived.includes(c));
+      (isArchived ? gone : live).push(isArchived === Boolean(c.archived) ? c : { ...c, archived: isArchived });
+    }
+    return { own: live, done: gone };
+  }, [chats, archived, flipped]);
   const q = query.trim();
-  const found = useMemo(() => (q ? searchChats(own, query, bodyHits.q === q ? bodyHits.hits : null) : null), [own, query, q, bodyHits]);
-  const { today, earlier } = useMemo(() => splitToday(own, { activeId }), [own, activeId, seenVersion]);
+  const found = useMemo(() => (q ? searchChats([...own, ...done], query, bodyHits.q === q ? bodyHits.hits : null) : null), [own, done, query, q, bodyHits]);
+  const { today, earlier } = useMemo(() => {
+    const split = splitToday(own, { activeId });
+    const later = [...split.earlier, ...done.map((c) => (c.archived ? c : { ...c, archived: true }))].sort((a, b) => stamp(b) - stamp(a));
+    return { today: split.today, earlier: later };
+  }, [own, done, activeId, seenVersion]);
 
   const open = (id) => {
     navigate(id);
@@ -159,10 +189,10 @@ export function CleanList({ chats, loading = false, failed = false, onRetry = nu
 
       <nav className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-2" aria-label={t("گفتگوها")}>
         {found ? (
-          <Rows chats={found} activeId={activeId} onOpen={open} />
+          <Rows chats={found} activeId={activeId} onOpen={open} onArchive={setArchived} />
         ) : (
           <>
-            <Rows chats={today} activeId={activeId} onOpen={open} />
+            <Rows chats={today} activeId={activeId} onOpen={open} onArchive={setArchived} />
             {earlier.length ? (
               <>
                 <button type="button" onClick={toggleMore} className="gc-more press" aria-expanded={more}>
@@ -170,7 +200,7 @@ export function CleanList({ chats, loading = false, failed = false, onRetry = nu
                   <span className="text-xs opacity-70">{num(earlier.length)}</span>
                   <ChevronDown className={`size-4 shrink-0 transition-transform ${more ? "rotate-180" : ""}`} />
                 </button>
-                {more ? <Rows chats={earlier} activeId={activeId} onOpen={open} /> : null}
+                {more ? <Rows chats={earlier} activeId={activeId} onOpen={open} onArchive={setArchived} /> : null}
               </>
             ) : null}
           </>
@@ -183,22 +213,22 @@ export function CleanList({ chats, loading = false, failed = false, onRetry = nu
   );
 }
 
-function Rows({ chats, activeId, onOpen }) {
+function Rows({ chats, activeId, onOpen, onArchive }) {
   return (
     <ul className="space-y-px">
       {chats.map((chat) => (
-        <Row key={chat.id} chat={chat} active={chat.id === activeId} onOpen={onOpen} />
+        <Row key={chat.id} chat={chat} active={chat.id === activeId} onOpen={onOpen} onArchive={onArchive} />
       ))}
     </ul>
   );
 }
 
-function Row({ chat, active, onOpen }) {
+function Row({ chat, active, onOpen, onArchive }) {
   const dot = dotOf(chat);
   const unread = isUnread(chat);
   const title = chat.title || t("گفتگوی بی‌نام");
   return (
-    <li>
+    <li className="gc-row-wrap">
       <a
         href={`#/c/${chat.id}`}
         data-active={active || undefined}
@@ -215,6 +245,15 @@ function Row({ chat, active, onOpen }) {
         {dot.tone === "none" ? <span className="gc-dot" aria-hidden /> : <span className={`gc-dot gc-dot-${dot.tone}`} role="img" aria-label={dot.label} />}
         <span className="min-w-0 flex-1 truncate" dir={textDir(title)}>{title}</span>
       </a>
+      <button
+        type="button"
+        className="gc-archive press"
+        onClick={() => onArchive(chat, !chat.archived)}
+        title={chat.archived ? t("برگرداندن از بایگانی") : t("کارم تمام شد: بایگانی")}
+        aria-label={chat.archived ? t("برگرداندن «{title}» از بایگانی", { title }) : t("بایگانی «{title}»", { title })}
+      >
+        {chat.archived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
+      </button>
       {chat.searchSnippet ? <SearchSnippet chat={chat} onOpen={onOpen} /> : null}
     </li>
   );

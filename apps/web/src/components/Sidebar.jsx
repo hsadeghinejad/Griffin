@@ -144,7 +144,7 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
       </div>
 
       {clean && section === "manual" ? (
-        <CleanList chats={chats} loading={loading} failed={failed} onRetry={onRetry} activeId={activeId} onClose={onClose} />
+        <CleanList chats={chats} archived={archived} loading={loading} failed={failed} onRetry={onRetry} activeId={activeId} onClose={onClose} />
       ) : oneList ? (
         <OneList chats={chats} archived={archived} groups={groups} looseAt={looseAt} loading={loading} failed={failed} onRetry={onRetry} onNewChat={onNewChat} activeId={activeId} onClose={onClose} nav={nav} karsara={k} />
       ) : (
