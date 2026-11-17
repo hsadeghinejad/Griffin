@@ -48,8 +48,8 @@ export function dotOf(chat) {
 }
 
 /**
- * Today's chats on top; anything older that still needs the owner, is at work, is pinned or is on screen stays
- * there too, so nothing pressing hides under «بیشتر». Newest first.
+ * Today's chats on top; anything older that still needs the owner, is at work, is pinned or was brought back from
+ * the archive stays there too, so nothing pressing hides under «بیشتر». Newest first.
  */
 export function splitToday(list, { activeId = null, now = Date.now(), back = new Set() } = {}) {
   const start = new Date(now);
@@ -59,7 +59,8 @@ export function splitToday(list, { activeId = null, now = Date.now(), back = new
   const earlier = [];
   for (const chat of [...list].sort((a, b) => stamp(b) - stamp(a))) {
     const tone = dotOf(chat).tone;
-    const keep = stamp(chat) >= from || chat.id === activeId || chat.pinned || back.has(chat.id) || tone === "ask" || tone === "run";
+    // Not the open chat: opening one under «بیشتر» must not move it out and back (owner 2026-11-17).
+    const keep = stamp(chat) >= from || chat.pinned || back.has(chat.id) || tone === "ask" || tone === "run";
     (keep ? today : earlier).push(chat);
   }
   return { today, earlier };
