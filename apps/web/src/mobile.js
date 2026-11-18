@@ -113,3 +113,28 @@ export function edgeBack({ startX, startY, endX, endY, width, rtl, edge = 24, mi
   const travel = rtl ? startX - endX : endX - startX;
   return travel >= min && Math.abs(endY - startY) * 2 < travel;
 }
+
+// «از اینجا نخوانده‌اید»: the first message that came after the chat was last seen. Stamps come both as
+// SQLite («2026-10-07 11:00:00», UTC) and ISO; a run that ended within `slack` of the seen stamp is the
+// one he saw end (the server bumps updatedAt a moment apart from the run's own stamp).
+const stampMs = (value) => {
+  if (value == null || value === "") return NaN;
+  if (typeof value === "number") return value < 1e12 ? value * 1000 : value;
+  const s = String(value);
+  return Date.parse(/^\d{4}-\d\d-\d\d \d/.test(s) ? `${s.replace(" ", "T")}Z` : s);
+};
+
+/**
+ * The id of the first message he has not seen, or null: never seen at all (or marked unread by hand,
+ * which has no time), nothing new, or everything new (a line above the first message says nothing).
+ */
+export function unreadFrom(messages, seenAt, { slack = 2000 } = {}) {
+  const seen = stampMs(seenAt);
+  if (!Number.isFinite(seen)) return null;
+  const list = (messages || []).filter((m) => m && m.id && m.role !== "note");
+  const at = list.findIndex((m) => {
+    const when = Math.max(...[m.endedAt, m.startedAt, m.at].map(stampMs).filter(Number.isFinite));
+    return Number.isFinite(when) && when > seen + slack;
+  });
+  return at > 0 ? list[at].id : null;
+}

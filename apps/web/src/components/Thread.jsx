@@ -58,6 +58,8 @@ import { answerTokens } from "../tokens-format.js";
 import { MentionPart } from "./Mention.jsx";
 
 const ChatContext = createContext({ chatId: null, readOnly: false, settled: { current: true } });
+// The message the phone's «از اینجا نخوانده‌اید» line sits above (App.jsx, mobile.js unreadFrom), or null.
+const UnreadLineContext = createContext(null);
 
 // A message that arrives into a thread already on screen fades in; the ones a chat opens with do not,
 // or every switch would fade the whole page.
@@ -163,6 +165,7 @@ export function Thread({
   effort = "",
   onEffortChange,
   composerTop = null,
+  unreadLineId = null,
   switchBar = null, // the phone's «۲ منتظر شما · ۳ در کار» bar right above the chat box (MobileShell.jsx)
   compact = false,
   placeholder = "",
@@ -175,6 +178,7 @@ export function Thread({
   const chatContext = useMemo(() => ({ chatId, readOnly, settled }), [chatId, readOnly]);
   return (
     <ChatContext.Provider value={chatContext}>
+    <UnreadLineContext.Provider value={unreadLineId}>
     <ThreadPrimitive.Root data-griffin-chat="" className="flex h-full min-h-0 flex-col">
       {header}
       {readOnly ? null : <SelectionActions canSide={canSide} />}
@@ -202,6 +206,7 @@ export function Thread({
         onLoadEarlier={onLoadEarlier}
       />
     </ThreadPrimitive.Root>
+    </UnreadLineContext.Provider>
     </ChatContext.Provider>
   );
 }
@@ -548,11 +553,31 @@ function chatDir(value) {
 
 // One bad message never blanks the thread: it alone shows «نمایش این پیام ممکن نشد».
 function SafeUserMessage() {
-  return <MessageBoundary><UserMessage /></MessageBoundary>;
+  return <><UnreadLine /><MessageBoundary><UserMessage /></MessageBoundary></>;
 }
 
 function SafeAssistantMessage() {
-  return <MessageBoundary><AssistantMessage /></MessageBoundary>;
+  return <><UnreadLine /><MessageBoundary><AssistantMessage /></MessageBoundary></>;
+}
+
+// «از اینجا نخوانده‌اید» above the first message he has not seen; the chat opens there, not at its end
+// (the round «↓» still jumps to the end).
+function UnreadLine() {
+  const lineId = useContext(UnreadLineContext);
+  const messageId = useAuiState((s) => s.message.id);
+  const ref = useRef(null);
+  const here = Boolean(lineId) && lineId === messageId;
+  useEffect(() => {
+    if (!here) return undefined;
+    const frame = requestAnimationFrame(() => ref.current?.scrollIntoView({ block: "start" }));
+    return () => cancelAnimationFrame(frame);
+  }, [here]);
+  if (!here) return null;
+  return (
+    <div ref={ref} role="separator" className="my-3 flex scroll-mt-3 items-center gap-2 text-[11px] font-medium text-signal before:h-px before:flex-1 before:bg-signal/40 after:h-px after:flex-1 after:bg-signal/40">
+      <span>{t("از اینجا نخوانده‌اید")}</span>
+    </div>
+  );
 }
 
 // A tg.note (runtime.jsx noteMessage): a report card or one quiet line, in the thread's time order.

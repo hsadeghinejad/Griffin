@@ -5,6 +5,7 @@ import { unwrapResult } from "../result.js";
 import { ToolCard, stepLine, stepTitle } from "./Tool.jsx";
 import { locale, num, t } from "../i18n.js";
 import { useFlag, useLook } from "../ui-prefs.js";
+import { useIsPhone } from "../mobile.js";
 import { groupLabel, groupNow, groupWork } from "../work-groups.js";
 import { CLEAN_SIDEBAR } from "../clean-flag.js"; // Shecan fork
 
@@ -98,7 +99,9 @@ export function WorkLog({ run, parts, renderText, renderReasoning }) {
   // what the agent is doing right now. «مراحل کار باز، هنگام اجرا» (ui-prefs.js) keeps it open instead.
   // Shecan fork (owner 2026-11-17, «مثل کلاد دسکتاپ»): on griffin-dev the whole work — steps and the narration
   // between them — folds under one closed row, each step closed inside it, whatever the shared flags say.
-  const openWhileRunning = useFlag("workLogOpen") && !CLEAN_SIDEBAR;
+  // A phone keeps it folded too: open, every tool card fills the small screen (mobile.js); a tap still opens it.
+  const phone = useIsPhone();
+  const openWhileRunning = useFlag("workLogOpen") && !CLEAN_SIDEBAR && !phone;
   // «روایت بین مراحل» (like Claude Desktop): the agent's narration stays on the page and only the
   // steps between two narrations fold, each group on its own.
   const inline = useFlag("workInline") && !CLEAN_SIDEBAR;

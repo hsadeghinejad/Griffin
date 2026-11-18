@@ -2,7 +2,7 @@ import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useReducer, useR
 import { ChevronDown, ListChecks, Menu, Network, PanelRightOpen, Square, Wifi, WifiOff, Zap } from "lucide-react";
 import { Popover } from "radix-ui";
 import { api, navigate, openComposer, preloadPolls, useBrowserRoute, useChats, useHash, usePageRoute, useRoute, useTelegramPerson, useTimeline } from "./api.js";
-import { phoneNow, phoneScreen, useIsPhone } from "./mobile.js";
+import { phoneNow, phoneScreen, unreadFrom, useIsPhone } from "./mobile.js";
 import { PhoneBackButton, PhoneChatState, PhoneMoreMenu, PhoneSwitchBar, useEdgeBack, usePhoneBack } from "./components/MobileShell.jsx";
 import { chatState as griffinChatState } from "./chat-list.js";
 import { chatState as karsaraChatState } from "./karsara-chat-list.js";
@@ -226,6 +226,16 @@ export default function App() {
     return (c) => look(c, (x) => isUnreadChat(x, seenOf(x.id)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [karsara, seenVersion]);
+  // «از اینجا نخوانده‌اید» (phone): where he stopped reading, taken from the seen stamp as the chat
+  // opens (before this visit marks it seen) and fixed for the visit, so what arrives while he watches
+  // draws no line.
+  const seenAtOpen = useMemo(() => (chatId ? seenOf(chatId) : null), [chatId]);
+  const [unreadLine, setUnreadLine] = useState({ chatId: null, id: null });
+  useEffect(() => {
+    if (!isPhone || !chatId || unreadLine.chatId === chatId || connection !== "live" || !timeline.messages?.length) return;
+    setUnreadLine({ chatId, id: unreadFrom(timeline.messages, seenAtOpen) });
+  }, [isPhone, chatId, unreadLine.chatId, connection, timeline.messages, seenAtOpen]);
+  const unreadLineId = isPhone && unreadLine.chatId === chatId ? unreadLine.id : null;
   // The switcher leaves out job runs: they come and go by themselves and would drown what waits for him.
   const switchChats = useMemo(() => chats.filter((c) => (c.source || "manual") !== "job"), [chats]);
   // The owner's look and flags from the server; the first load after the update saves this browser's.
@@ -756,6 +766,7 @@ export default function App() {
                   </header>
                 }
                 runInfo={paneChat ? <PlanInChat part="waiting" plan={chatPlan} act={planAct} onRefine={refinePlan} onOpen={() => paneDispatch({ type: "tab", id: "plan" })} /> : null}
+                unreadLineId={unreadLineId}
                 switchBar={isPhone && chatId ? <PhoneSwitchBar chats={switchChats} stateOf={stateOf} currentId={chatId} /> : null}
                 readOnly={chat?.caller === "task" || Boolean(chat?.parentChatId)}
                 canSide={Boolean(sideParent)}

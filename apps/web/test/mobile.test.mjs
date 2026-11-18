@@ -62,3 +62,22 @@ test("only a sideways swipe from the start edge goes back (the right edge in Per
   assert.equal(edgeBack({ startX: 5, startY: 300, endX: 120, endY: 300, width, rtl: false }), true);
   assert.equal(edgeBack({ startX: 5, startY: 300, endX: 120, endY: 300, width, rtl: true }), false, "the other edge");
 });
+
+test("the unread line sits before the first message after the last seen stamp", async () => {
+  const { unreadFrom } = await import("../src/mobile.js");
+  const messages = [
+    { id: "u1", role: "user", at: "2026-11-18T08:00:00.000Z" },
+    { id: "r1", role: "assistant", startedAt: "2026-11-18T08:00:01.000Z", endedAt: "2026-11-18T08:01:00.000Z" },
+    { id: "n1", role: "note", at: "2026-11-18T08:30:00.000Z" },
+    { id: "u2", role: "user", at: "2026-11-18T09:00:00.000Z" },
+    { id: "r2", role: "assistant", startedAt: "2026-11-18T09:00:01.000Z", endedAt: "2026-11-18T09:05:00.000Z" },
+  ];
+  assert.equal(unreadFrom(messages, "2026-11-18 08:01:00"), "u2", "SQLite stamp; the run he saw end is read");
+  assert.equal(unreadFrom(messages, "2026-11-18T08:00:59.500Z"), "u2", "within the slack of the run's end");
+  assert.equal(unreadFrom(messages, "2026-11-18T09:05:00.000Z"), null, "nothing new");
+  assert.equal(unreadFrom(messages, "2026-11-18T07:00:00.000Z"), null, "all new: no line above the first message");
+  assert.equal(unreadFrom(messages, "unread"), null, "a hand-made unread mark has no time");
+  assert.equal(unreadFrom(messages, null), null);
+  const midRun = [messages[0], { ...messages[1], endedAt: "2026-11-18T08:20:00.000Z" }];
+  assert.equal(unreadFrom([{ id: "u0", role: "user", at: "2026-11-18T07:00:00Z" }, ...midRun], "2026-11-18T08:00:01.000Z"), "r1", "seen mid-run: the answer that came after is new");
+});
