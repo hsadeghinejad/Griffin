@@ -1087,6 +1087,8 @@ const runner = createRunner({
   notResumable: (chat) => Boolean(consultOf(store, chat?.id)) || Boolean(inboxHolder.current?.isInboxChat(chat?.id)),
   // A kept agent keeps the options it was made with: his yes, or new words, remake it.
   shellHeld: (chat) => chatTrust.heldOthersWords(chat.id),
+  // A tool turned on or off in the chat's profile remakes its kept agent on the next message.
+  profileStamp: (chat) => store.getAgentProfile(chat.agent || DEFAULT_AGENT)?.updated_at || "",
   providerFor: (chat) => providers[runModel(chat).provider] || providers[DEFAULT_PROVIDER],
   agentOptions: async (chat) => {
     if (genv("CLAUDE_CODE", "on") === "on") await mcpOauth.ensureFresh().catch(() => {});

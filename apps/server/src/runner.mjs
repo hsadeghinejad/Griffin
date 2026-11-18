@@ -181,6 +181,10 @@ export function createRunner({
   notResumable = () => false,
   // shellHeld(chat) -> true while the chat holds someone else's words (no Claude Code shell, index.mjs).
   shellHeld = () => false,
+  // profileStamp(chat) -> changes when the chat's agent profile changes (its tools, its engine):
+  // a kept agent holds the tool list it was made with, so a tool turned on in the profile reached
+  // an open chat only after a restart (2026-11-18: browser_* and chrome_* enabled, still missing).
+  profileStamp = () => "",
   // model-upgrade.mjs createUpgrades(): a colleague's chat on the light model that asked for the
   // stronger one goes on in the same run on it. null = never.
   upgrades = null,
@@ -732,7 +736,7 @@ export function createRunner({
     const root = chat?.parent_chat_id ? rootCallerOf(store, chat) : chat?.caller;
     return colleagueCaller(root) ? "agent" : chat?.mode || "agent";
   };
-  const placement = (chat) => `${chat.runs_on || ""}|${genv("CLAUDE_HOST", "off")}|${["agent", "auto"].includes(chat.mode || "agent")}|${chat.repo || ""}|${Boolean(shellHeld(chat))}`;
+  const placement = (chat) => `${chat.runs_on || ""}|${genv("CLAUDE_HOST", "off")}|${["agent", "auto"].includes(chat.mode || "agent")}|${chat.repo || ""}|${Boolean(shellHeld(chat))}|${profileStamp(chat) || ""}`;
   const liveAgent = (chatId) => {
     const chat = store.getChat(chatId);
     return bgAgents.get(chatId) || (chat?.agent_id ? agents.get(agentKey(chat, chat.agent_id)) : null) || null;
