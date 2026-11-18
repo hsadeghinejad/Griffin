@@ -15,11 +15,7 @@ COPY packages/timeline/package.json packages/timeline/
 COPY apps/server/package.json apps/server/
 COPY apps/broker/package.json apps/broker/
 COPY apps/web/package.json apps/web/
-# NPM_REGISTRY (shecan fork): packages from the pkg.shecan.ir mirror; the lock's registry.npmjs.org host is
-# rewritten to it by npm. Empty keeps the stock registry. The config stays in this stage (only node_modules is copied on).
-ARG NPM_REGISTRY=
-RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi; \
-    if [ -d npm-cache ]; then npm ci --offline --cache npm-cache --no-audit --no-fund; \
+RUN if [ -d npm-cache ]; then npm ci --offline --cache npm-cache --no-audit --no-fund; \
     else npm ci --no-audit --no-fund; fi
 
 FROM deps AS web

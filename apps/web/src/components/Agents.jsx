@@ -12,8 +12,6 @@ import { askConfirm } from "../dialog.jsx";
 
 
 // Callers that exist in every install, beyond the other agents and connected peers.
-// Restored (shecan fork): the 2026-11-16 upstream sync dropped these two but kept every use,
-// so opening the agents page threw "pill is not defined" and blanked the whole app.
 const input = "w-full rounded-xl border bg-background px-3 py-2 text-sm";
 const pill = "press rounded-full border px-3 py-1.5 text-sm";
 
