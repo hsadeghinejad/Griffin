@@ -8,7 +8,8 @@ import { Archive, ArchiveRestore, ChevronDown, Pin, PinOff, Plus, Search, Settin
 import { api, navigate } from "../api.js";
 import { readSetting, writeSetting } from "../brand.js";
 import { textDir } from "../dir.js";
-import { chatState, searchChats } from "../chat-list.js";
+import { chatState, filterChats, searchChats } from "../chat-list.js";
+import { PhoneChips, PhoneNewButton } from "./MobileShell.jsx";
 import { isUnreadChat, seenOf, useSeenVersion } from "../seen.js";
 import { isPlainClick } from "../sidebar-width.js";
 import { focusText } from "../focus.js";
@@ -103,8 +104,10 @@ export function CleanTopButtons({ onNewChat, onClose }) {
   );
 }
 
-export function CleanList({ chats, archived = [], loading = false, failed = false, onRetry = null, activeId, onClose }) {
+export function CleanList({ chats, archived = [], loading = false, failed = false, onRetry = null, activeId, onClose, phone = false, onNewChat = null }) {
   const [query, setQuery] = useState("");
+  // The phone's state chips (MobileShell.jsx): a filter for this visit, in this browser only.
+  const [filter, setFilter] = useState("all");
   const [more, setMore] = useState(() => readSetting(MORE_KEY, "") === "open");
   const seenVersion = useSeenVersion(); // read state changes the dots
   const toggleMore = () =>
@@ -186,7 +189,10 @@ export function CleanList({ chats, archived = [], loading = false, failed = fals
     return { own: live, done: gone };
   }, [chats, archived, flipped, pinFlip]);
   const q = query.trim();
-  const found = useMemo(() => (q ? searchChats([...own, ...done], query, bodyHits.q === q ? bodyHits.hits : null) : null), [own, done, query, q, bodyHits]);
+  const found = useMemo(() => {
+    if (q) return filterChats(searchChats([...own, ...done], query, bodyHits.q === q ? bodyHits.hits : null), filter, isUnread, { keepId: activeId });
+    return filter !== "all" ? filterChats(own, filter, isUnread, { keepId: activeId }) : null;
+  }, [own, done, query, q, bodyHits, filter, activeId, seenVersion]);
   const { pinned, today, earlier } = useMemo(() => {
     const born = (c) => new Date(c.createdAt || 0).getTime() || 0;
     const pins = own.filter((c) => c.pinned).sort((a, b) => born(a) - born(b) || String(a.id).localeCompare(String(b.id)));
@@ -225,6 +231,8 @@ export function CleanList({ chats, archived = [], loading = false, failed = fals
         </label>
       </div>
 
+      {phone ? <PhoneChips list={own} filter={filter} onFilter={setFilter} filterChats={filterChats} isUnread={isUnread} /> : null}
+
       <nav className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-2" aria-label={t("گفتگوها")}>
         {found ? (
           <Rows chats={found} activeId={activeId} onOpen={open} {...rowActions} />
@@ -253,6 +261,7 @@ export function CleanList({ chats, archived = [], loading = false, failed = fals
         <ListStatus loading={loading && !chats.length} failed={failed} onRetry={onRetry} empty={!(found ? found.length : pinned.length + today.length + earlier.length)}>
           <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t("گفتگویی نیست.")}</p>
         </ListStatus>
+        {phone ? <PhoneNewButton onClick={() => (onNewChat ? onNewChat(null, {}) : navigate(null))} /> : null}
       </nav>
     </>
   );

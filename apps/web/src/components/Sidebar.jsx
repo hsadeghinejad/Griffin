@@ -25,6 +25,7 @@ import { peoplePath } from "../inbox-people.js";
 import { exactTime } from "../elapsed.js";
 import { inboxRow, shortAgo } from "../karsara-shell.js";
 import { OneList, RepoNewChat, SearchSnippet, UserMenu } from "./SidebarOneList.jsx";
+import { PhoneChips, PhoneNewButton } from "./MobileShell.jsx";
 import { focusText } from "../focus.js";
 import { UpdateNotice, useUpdateDot } from "./UpdateNotice.jsx";
 import { HostNotice } from "./HostNotice.jsx";
@@ -56,7 +57,7 @@ const SECTIONS = {
 const sourceOf = (chat) => (chat.global ? "telegram" : chat.source || "manual");
 const sectionOfPage = (page) => Object.keys(SECTIONS).find((k) => SECTIONS[k].page === page && page) || null;
 
-export function Sidebar({ chats, archived, groups = [], looseAt = null, loading = false, failed = false, onRetry = null, filter = "all", onFilter, onNewChat = null, activeId, activeSource = null, activePersonId = null, page = null, agent, onAgentChange, onClose, onHide }) {
+export function Sidebar({ chats, archived, groups = [], looseAt = null, loading = false, failed = false, onRetry = null, filter = "all", onFilter, onNewChat = null, activeId, activeSource = null, activePersonId = null, page = null, agent, onAgentChange, onClose, onHide, phone = false }) {
   const { look, flags } = useUiPrefs();
   const k = look === "karsara";
   // «یک فهرست برای همه»: the owner's chats, the job runs and the peers' chats share one list, which stays
@@ -144,9 +145,9 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
       </div>
 
       {clean && section === "manual" ? (
-        <CleanList chats={chats} archived={archived} loading={loading} failed={failed} onRetry={onRetry} activeId={activeId} onClose={onClose} />
+        <CleanList chats={chats} archived={archived} loading={loading} failed={failed} onRetry={onRetry} activeId={activeId} onClose={onClose} phone={phone} onNewChat={onNewChat} />
       ) : oneList ? (
-        <OneList chats={chats} archived={archived} groups={groups} looseAt={looseAt} loading={loading} failed={failed} onRetry={onRetry} onNewChat={onNewChat} activeId={activeId} onClose={onClose} nav={nav} karsara={k} />
+        <OneList chats={chats} archived={archived} groups={groups} looseAt={looseAt} loading={loading} failed={failed} onRetry={onRetry} onNewChat={onNewChat} activeId={activeId} onClose={onClose} nav={nav} karsara={k} phone={phone} />
       ) : (
         <TabList
           section={section}
@@ -166,6 +167,7 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
           onClose={onClose}
           k={k}
           inboxOn={flags.inboxRow}
+          phone={phone}
         />
       )}
 
@@ -180,7 +182,7 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
 
 // Each tab's own list (the one list off): «گفتگو» is what the owner started by hand; Telegram-born,
 // peer, ops-room and job threads live under their tabs.
-function TabList({ section, chats, archived, groups, looseAt, loading, failed, onRetry, filter, onFilter, activeId, activePersonId, nav, startChat, onClose, k, inboxOn }) {
+function TabList({ section, chats, archived, groups, looseAt, loading, failed, onRetry, filter, onFilter, activeId, activePersonId, nav, startChat, onClose, k, inboxOn, phone = false }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useListChoice("sort", "griffin.sidebar.sort", "updated", SORTS);
   const [sectionOrders, setSectionOrder] = useSectionOrder(); // sections dragged into the owner's order (drag.js)
@@ -334,6 +336,9 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
         </label>
       </div>
 
+      {/* The phone's first screen is this list: its state chips sit under the search (MobileShell.jsx). */}
+      {phone && section !== "telegram" && !showArchived ? <PhoneChips list={list} filter={filter} onFilter={setFilter} filterChats={filterChats} isUnread={isUnread} /> : null}
+
       {/* Only "new" and the search stay fixed; everything else scrolls with the chat list.
           It stays under Telegram too: it is the way back to the owner's own chats. */}
       {nav.top}
@@ -446,6 +451,7 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
           ) : null}
           </>
         )}
+        {phone ? <PhoneNewButton onClick={() => startChat(null)} /> : null}
       </nav>
     </>
   );

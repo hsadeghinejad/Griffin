@@ -1,7 +1,11 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ChevronDown, ListChecks, Menu, Network, PanelRightOpen, Square, Wifi, WifiOff, Zap } from "lucide-react";
 import { Popover } from "radix-ui";
-import { api, navigate, preloadPolls, useBrowserRoute, useChats, usePageRoute, useRoute, useTelegramPerson, useTimeline } from "./api.js";
+import { api, navigate, openComposer, preloadPolls, useBrowserRoute, useChats, useHash, usePageRoute, useRoute, useTelegramPerson, useTimeline } from "./api.js";
+import { phoneNow, phoneScreen, useIsPhone } from "./mobile.js";
+import { PhoneBackButton, PhoneChatState, PhoneMoreMenu, PhoneSwitchBar, useEdgeBack, usePhoneBack } from "./components/MobileShell.jsx";
+import { chatState as griffinChatState } from "./chat-list.js";
+import { chatState as karsaraChatState } from "./karsara-chat-list.js";
 import { connectionNotice } from "./timeline-memo.js";
 import { lastRun } from "@griffin/timeline";
 import { tabTitle } from "./tab-title.js";
@@ -40,7 +44,7 @@ import { BrowserPanel, useChatBrowser } from "./components/BrowserPanel.jsx";
 import { RepoChips } from "./components/RepoChips.jsx";
 import { emptySide, sideQuoteKey, sideReducer } from "./side.js";
 import { loadUiPrefs, useFlag, useLook } from "./ui-prefs.js";
-import { arriveAt, lookAt, seedSeen, syncSeen } from "./seen.js";
+import { arriveAt, isUnreadChat, lookAt, seedSeen, seenOf, syncSeen, useSeenVersion } from "./seen.js";
 import { SIDEBAR_WIDTH, clampSidebarWidth, isSidebarToggle, loadSidebarHidden, loadSidebarWidth, saveSidebarHidden, saveSidebarWidth } from "./sidebar-width.js";
 import { badgeText } from "./chat-tools.js";
 import { useSuggestions } from "./components/ChatTools.jsx";
@@ -209,6 +213,21 @@ export default function App() {
   // The look (appearance only): the header's icon buttons, the drawer and the list's starting width.
   const karsara = useLook() === "karsara";
   const SidebarView = MemoSidebar;
+  // The phone (mobile.js): the list is the first screen, a chat opens over it, back returns to the list.
+  const isPhone = useIsPhone();
+  const hash = useHash();
+  const screen = isPhone ? phoneScreen({ hash, chatId, page: page || (browserRoute ? "browser" : null) }) : null;
+  const phoneBack = usePhoneBack(screen);
+  useEdgeBack(screen === "chat" || screen === "compose", phoneBack);
+  // A chat's state as its list row shows it, in the look's own words (the header pill, the switcher).
+  const seenVersion = useSeenVersion();
+  const stateOf = useMemo(() => {
+    const look = karsara ? karsaraChatState : griffinChatState;
+    return (c) => look(c, (x) => isUnreadChat(x, seenOf(x.id)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [karsara, seenVersion]);
+  // The switcher leaves out job runs: they come and go by themselves and would drown what waits for him.
+  const switchChats = useMemo(() => chats.filter((c) => (c.source || "manual") !== "job"), [chats]);
   // The owner's look and flags from the server; the first load after the update saves this browser's.
   useEffect(() => {
     loadUiPrefs();
@@ -357,7 +376,7 @@ export default function App() {
   // A repository's «+» (sidebar grouped by repo) also picks the new chat's repository.
   const newChatIn = useCallback((groupId, { repo } = {}) => {
     setDraft((d) => ({ ...d, groupId: groupId || "", ...(repo ? { repo } : {}) }));
-    navigate(null);
+    openComposer(phoneNow());
   }, []);
   useEffect(() => {
     if (chatId || page) setDraft((d) => (d.groupId || d.mode !== "auto" ? { ...d, groupId: "", mode: "auto" } : d));
@@ -418,7 +437,7 @@ export default function App() {
   const selectAgent = useCallback((agent) => {
     setDraft((d) => ({ ...d, agent, groupId: "" }));
     writeSetting(STORAGE.agent, agent);
-    navigate(null);
+    openComposer(phoneNow());
   }, []);
   const hideSidebar = useCallback(() => setSidebarHidden(true), []);
   const closeDrawer = useCallback(() => setDrawer(false), []);
@@ -521,7 +540,7 @@ export default function App() {
       } catch (e) {
         quoteStore.add(null, { text, note: [ask, context].filter(Boolean).join("\n\n") });
         setDraft((d) => ({ ...d, repo: chat ? chat.repo || "" : null, groupId: "" }));
-        navigate(null);
+        openComposer(phoneNow());
         toast.error(t("گفتگوی تازه شروع نشد؛ متن در کادر گفتگوی تازه ماند: {message}", { message: e.message }));
       }
     };
@@ -551,6 +570,37 @@ export default function App() {
 
   const recentTitles = useMemo(() => chats.filter((c) => (c.source || "manual") === "manual").slice(0, 8).map((c) => c.title).filter(Boolean), [chats]);
 
+  // The header's facts (tokens, who asked) and its tools (modules, share, theme, update): in the row on a
+  // wide screen, behind «⋯» on a phone (MobileShell.jsx), so the title keeps its room.
+  const headerFacts = (
+    <>
+    {usageOfChat?.total ? (
+      <span
+        className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
+        title={(usageOfChat.byModel || []).map((m) => `${m.model} ${formatTokens(m.tokens)}`).join(" · ")}
+      >
+        <Zap className="size-3" aria-hidden />
+        <bdi className="ltr">{formatTokens(usageOfChat.total)}</bdi>
+        <span className="hidden sm:inline">{t("توکن")}</span>
+      </span>
+    ) : null}
+    {/* A Telegram chat says whose it is in its title; "requested by team" meant nothing. */}
+    {chat?.caller && chat.caller !== "owner" && chat.caller !== "team" ? (
+      <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground" dir="auto">
+        {t("به درخواست {caller}", { caller: ({ scheduler: t("زمان‌بند"), griffin: BRAND.name, "arvan-ban": t("آروان‌بان"), "nsin-ban": t("انسین‌بان"), "platform": t("پلتفرم‌بان"), task: t("زیرایجنت") })[chat.caller] || chat.caller })}
+      </span>
+    ) : null}
+    </>
+  );
+  const headerTools = (
+    <>
+    {chatId ? <ModuleChatActions modules={moduleList} chat={chat ? { ...chat, id: chatId } : { id: chatId }} messages={timeline?.messages} /> : null}
+    <ShareButton chatId={chatId} privateShare={privateShare} />
+    <ThemeToggle theme={theme} onChange={setTheme} />
+    <UpdateNotice place="top" />
+    </>
+  );
+
   if (!setupKnown) return <div className="flex h-dvh overflow-hidden"><PageLoading /></div>;
 
   return (
@@ -563,7 +613,7 @@ export default function App() {
         <Suspense fallback={<PageLoading />}><SettingsPage onBack={() => navigate(null)} onSection={setSettingsSection} theme={theme} onTheme={setTheme} /></Suspense>
       ) : (
         <>
-          <ResizableSidebar initial={karsara ? SIDEBAR_WIDTH.karsara : SIDEBAR_WIDTH.initial} hidden={listHidden}>
+          {isPhone ? null : <ResizableSidebar initial={karsara ? SIDEBAR_WIDTH.karsara : SIDEBAR_WIDTH.initial} hidden={listHidden}>
             <SidebarView
               chats={chats}
               archived={archived}
@@ -579,7 +629,27 @@ export default function App() {
               onAgentChange={selectAgent}
               onHide={page ? undefined : hideSidebar}
             />
-          </ResizableSidebar>
+          </ResizableSidebar>}
+          {/* The phone's first screen: the whole list, its state chips and its «+» (MobileShell.jsx). */}
+          {screen === "list" ? (
+            <div className="flex min-w-0 flex-1 flex-col md:hidden">
+              <SidebarView
+                chats={chats}
+                archived={archived}
+                groups={groups} looseAt={looseAt} loading={chatsLoading} failed={chatsFailed} onRetry={retryChats}
+                filter={sidebarFilter}
+                onFilter={setSidebarFilter}
+                onNewChat={newChatIn}
+                activeId={null}
+                activeSource={null}
+                activePersonId={null}
+                page={null}
+                agent={settings.agent}
+                onAgentChange={selectAgent}
+                phone
+              />
+            </div>
+          ) : null}
           {drawer ? (
             <div className="fixed inset-0 z-40 md:hidden">
               <div className={`absolute inset-0 ${karsara ? "bg-black/40" : "bg-black/50"}`} onClick={() => setDrawer(false)} />
@@ -603,7 +673,7 @@ export default function App() {
             </div>
           ) : null}
 
-          <main className="g-work-host flex min-w-0 flex-1 flex-col">
+          {screen === "list" ? null : <main className="g-work-host flex min-w-0 flex-1 flex-col">
             {!page && chatId && hasWork ? (
               <WorkFloat key={chatId} compact={workCompact} pill={workPill} short={workShort} onMinimize={minimizeWork} onRestore={restoreWork}>
                 {showSubagents ? <SubagentsBar chat={chat} /> : null}
@@ -619,12 +689,14 @@ export default function App() {
                 header={
                   <header className="border-b px-2 pb-2 pt-[max(env(safe-area-inset-top),0.5rem)] sm:px-4">
                     <div className="flex items-center gap-2">
+                    {isPhone ? <PhoneBackButton onBack={phoneBack} karsara={karsara} /> : (
                     <button type="button" onClick={() => setDrawer(true)} className={karsara ? "kc-icon-btn relative md:hidden" : "relative rounded-lg p-2 hover:bg-muted md:hidden"} aria-label={t("منو")}>
                       <Menu className={karsara ? undefined : "size-5"} />
                       {badgeText(menuBadge) ? (
                         <span className="g-badge absolute end-0.5 top-0.5 rounded-full bg-signal px-1 text-[10px] leading-4 text-signal-foreground" aria-label={t("{menuBadge} مورد منتظر شما", { menuBadge })}>{badgeText(menuBadge)}</span>
                       ) : null}
                     </button>
+                    )}
                     {listHidden ? (
                       <button type="button" onClick={() => setSidebarHidden(false)} className={karsara ? "kc-icon-btn hidden md:inline-flex" : "hidden shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex"} aria-label={t("نمایش فهرست گفتگوها")} title={t("نمایش فهرست گفتگوها (Ctrl+B یا ⌘B)")}>
                         <PanelRightOpen className={karsara ? undefined : "size-4"} />
@@ -650,6 +722,7 @@ export default function App() {
                       </button>
                     ) : null}
                     <h1 className="min-w-0 flex-1 truncate text-sm font-medium" dir={textDir(chat?.title || t("گفتگوی جدید"))}>{chat?.title || t("گفتگوی جدید")}</h1>
+                    {isPhone && chat ? <PhoneChatState state={stateOf(chat)} /> : null}
                     {chat?.mother && chat.personId && telegramView ? (
                       <button type="button" onClick={() => { window.location.hash = `/telegram/${chat.personId}`; }} className="press shrink-0 rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">
                         {t("گفتگوی تلگرام")}
@@ -665,22 +738,7 @@ export default function App() {
                       // «سرصفحهٔ گفتگو مثل کارسرا»: a lost connection moves to its own row on a phone (below).
                       <ConnectionNotice notice={notice} onRetry={reconnect} hideTextOnPhone={Boolean(notice.action)} className={headerCounts && notice.action ? "hidden sm:flex" : "flex"} />
                     ) : null}
-                    {usageOfChat?.total ? (
-                      <span
-                        className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
-                        title={(usageOfChat.byModel || []).map((m) => `${m.model} ${formatTokens(m.tokens)}`).join(" · ")}
-                      >
-                        <Zap className="size-3" aria-hidden />
-                        <bdi className="ltr">{formatTokens(usageOfChat.total)}</bdi>
-                        <span className="hidden sm:inline">{t("توکن")}</span>
-                      </span>
-                    ) : null}
-                    {/* A Telegram chat says whose it is in its title; "requested by team" meant nothing. */}
-                    {chat?.caller && chat.caller !== "owner" && chat.caller !== "team" ? (
-                      <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground" dir="auto">
-                        {t("به درخواست {caller}", { caller: ({ scheduler: t("زمان‌بند"), griffin: BRAND.name, "arvan-ban": t("آروان‌بان"), "nsin-ban": t("انسین‌بان"), "platform": t("پلتفرم‌بان"), task: t("زیرایجنت") })[chat.caller] || chat.caller })}
-                      </span>
-                    ) : null}
+                    {isPhone ? null : headerFacts}
                     {headerCounts && chat?.limitResumeAt ? <LimitResumeChip chat={chat} className="hidden sm:flex" /> : null}
                     {chatId && hasWork && !planOnButton ? <WorkPill pill={workPill} short={workShort} /> : null}
                     {paneChat ? <PaneButton pane={pane} dispatch={paneDispatch} summary={planInfo} available={paneAvailable} counts={{ plan: planInfo.active ? `${num(planInfo.done)}/${num(planInfo.total)}` : "", side: side.sides.length ? num(side.sides.length) : "" }} /> : null}
@@ -689,10 +747,7 @@ export default function App() {
                         <Square className="size-3.5" /> {t("توقف")}
                       </button>
                     ) : null}
-                    {chatId ? <ModuleChatActions modules={moduleList} chat={chat ? { ...chat, id: chatId } : { id: chatId }} messages={timeline?.messages} /> : null}
-                    <ShareButton chatId={chatId} privateShare={privateShare} />
-                    <ThemeToggle theme={theme} onChange={setTheme} />
-                    <UpdateNotice place="top" />
+                    {isPhone ? <PhoneMoreMenu karsara={karsara}>{headerFacts}{headerTools}</PhoneMoreMenu> : headerTools}
                     </div>
                     {headerCounts && chat?.limitResumeAt ? <LimitResumeChip chat={chat} className="mt-2 flex w-fit sm:hidden" /> : null}
                     {headerCounts && chatId && notice?.action ? <ConnectionNotice notice={notice} onRetry={reconnect} className="mt-2 flex sm:hidden" wrap /> : null}
@@ -701,6 +756,7 @@ export default function App() {
                   </header>
                 }
                 runInfo={paneChat ? <PlanInChat part="waiting" plan={chatPlan} act={planAct} onRefine={refinePlan} onOpen={() => paneDispatch({ type: "tab", id: "plan" })} /> : null}
+                switchBar={isPhone && chatId ? <PhoneSwitchBar chats={switchChats} stateOf={stateOf} currentId={chatId} /> : null}
                 readOnly={chat?.caller === "task" || Boolean(chat?.parentChatId)}
                 canSide={Boolean(sideParent)}
                 agentLabel={agentMeta(settings.agent).label}
@@ -745,7 +801,7 @@ export default function App() {
               </ChatChildrenContext.Provider>
             </GriffinRuntime>}
           </Suspense>
-          </main>
+          </main>}
           {!page && chat?.mother ? <MotherPanel key={chat.id} chat={chat} sheet={panelSheet} onCloseSheet={() => setPanelSheet(false)} /> : null}
           {!page && chat?.global ? <GlobalPanel key={chat.id} chat={chat} sheet={panelSheet} onCloseSheet={() => setPanelSheet(false)} /> : null}
           {!page && paneChat && chatId && pane.open ? (

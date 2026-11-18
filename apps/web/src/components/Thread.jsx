@@ -163,6 +163,7 @@ export function Thread({
   effort = "",
   onEffortChange,
   composerTop = null,
+  switchBar = null, // the phone's «۲ منتظر شما · ۳ در کار» bar right above the chat box (MobileShell.jsx)
   compact = false,
   placeholder = "",
   board = null,
@@ -192,6 +193,7 @@ export function Thread({
         effort={effort}
         onEffortChange={onEffortChange}
         composerTop={composerTop}
+        switchBar={switchBar}
         compact={compact}
         placeholder={placeholder}
         board={board}
@@ -252,7 +254,7 @@ function LoadEarlier({ earlier, onLoad }) {
   );
 }
 
-function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles, onSuggestion, mode, model, onModeChange, onModelChange, effort, onEffortChange, composerTop, compact, placeholder, board, loading = false, earlier = 0, onLoadEarlier = null }) {
+function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles, onSuggestion, mode, model, onModeChange, onModelChange, effort, onEffortChange, composerTop, switchBar = null, compact, placeholder, board, loading = false, earlier = 0, onLoadEarlier = null }) {
   // New chat page: the box is docked at the bottom like in a chat; the owner's
   // board — or, with nothing on it, the welcome and suggestions — fills the page above it. The
   // side chat (compact) keeps its composer in the middle.
@@ -313,6 +315,7 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
               </ThreadPrimitive.ScrollToBottom>
               <ThreadTools />
               {runInfo}
+              {switchBar}
             </>
           )}
           {/* The new chat page keeps its own composer (mode names, effort under the box), docked. */}
