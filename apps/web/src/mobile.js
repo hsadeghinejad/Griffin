@@ -138,3 +138,30 @@ export function unreadFrom(messages, seenAt, { slack = 2000 } = {}) {
   });
   return at > 0 ? list[at].id : null;
 }
+
+// News from the other chats (phone): a chat that now asks him something or just failed gets a small
+// note at the top of the screen. The first look only takes stock: nothing is announced on load.
+const NEWS = new Set(["ask", "error"]);
+
+/** `{ next, arrived }`: each chat's state now, and the chats that just moved into asking or failing. */
+export function stateChanges(prev, list, stateOf) {
+  const next = new Map();
+  const arrived = [];
+  for (const chat of list || []) {
+    if (!chat?.id || chat.sideOf) continue;
+    const state = stateOf(chat);
+    next.set(chat.id, state.id);
+    if (prev && NEWS.has(state.id) && prev.get(chat.id) !== state.id) arrived.push({ chat, state });
+  }
+  return { next, arrived };
+}
+
+/** The number on the installed app's icon: the chats that wait for his answer. */
+export const badgeCount = (list, stateOf) => (list || []).filter((chat) => chat && !chat.sideOf && stateOf(chat).id === "ask").length;
+
+/** Puts the number on the app's icon (an installed app; Chrome, Edge, Safari 16.4+); 0 clears it. */
+export function setIconBadge(count, nav = typeof navigator !== "undefined" ? navigator : null) {
+  if (!nav?.setAppBadge) return false;
+  (count > 0 ? nav.setAppBadge(count) : nav.clearAppBadge?.() ?? nav.setAppBadge(0))?.catch?.(() => {});
+  return true;
+}

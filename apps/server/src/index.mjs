@@ -38,6 +38,7 @@ import { listPrefsRoutes } from "./list-prefs.mjs";
 import { BYPASS_NOTE, buildRules, installRules } from "./prompt.mjs";
 import { subagentBrief } from "./capability-map.mjs";
 import { buildManifest, recordManifest } from "./manifest.mjs";
+import { ICON_SIZES, iconPng, manifestIcons } from "./app-icon.mjs";
 import { simulateTools } from "./sim.mjs";
 import { createRunner, keptList, ownerTyped } from "./runner.mjs";
 import { pickAccountHop, pickFallback, pickRoute, planFallbackMode, scopeSwitch } from "./plan-fallback.mjs";
@@ -3654,6 +3655,15 @@ for (const route of ["/icon.svg", "/agents/griffin.svg"]) {
     return svg ? c.body(svg, 200, { "content-type": "image/svg+xml", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" }) : next();
   });
 }
+// The home-screen icon as PNG (an iPhone takes no SVG; Android's install wants 192/512), drawn from the
+// icon this install serves: its own brand, else Griffin's (app-icon.mjs).
+for (const size of ICON_SIZES) {
+  app.get(`/icon-${size}.png`, async (c) => {
+    const svg = (await fs.promises.readFile(path.join(BRAND_DIR, "icon.svg"), "utf8").catch(() => null)) || (await fs.promises.readFile(path.join(WEB_DIST, "icon.svg"), "utf8").catch(() => null));
+    const png = svg ? await iconPng(svg, size).catch(() => null) : null;
+    return png ? c.body(png, 200, { "content-type": "image/png" }) : c.notFound();
+  });
+}
 // The install's own name and colour on the home screen (the static manifest only knew one install).
 app.get("/manifest.webmanifest", async (c) => {
   const saved = await fs.promises.readFile(path.join(BRAND_DIR, "brand.json"), "utf8").then(JSON.parse).catch(() => null);
@@ -3666,7 +3676,7 @@ app.get("/manifest.webmanifest", async (c) => {
     display: "standalone",
     background_color: "#1a120c",
     theme_color: saved?.palette?.light?.brand || "#e8873a",
-    icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any maskable" }],
+    icons: manifestIcons(),
   }, 200, { "content-type": "application/manifest+json" });
 });
 app.get("/brand.css", async (c) => c.body(upgradeBrandCss(await fs.promises.readFile(path.join(BRAND_DIR, "brand.css"), "utf8").catch(() => "")), 200, { "content-type": "text/css" }));

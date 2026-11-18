@@ -81,3 +81,19 @@ test("the unread line sits before the first message after the last seen stamp", 
   const midRun = [messages[0], { ...messages[1], endedAt: "2026-11-18T08:20:00.000Z" }];
   assert.equal(unreadFrom([{ id: "u0", role: "user", at: "2026-11-18T07:00:00Z" }, ...midRun], "2026-11-18T08:00:01.000Z"), "r1", "seen mid-run: the answer that came after is new");
 });
+
+test("only a chat that just started asking or failing is news, and the first look announces nothing", async () => {
+  const { badgeCount, setIconBadge, stateChanges } = await import("../src/mobile.js");
+  const of = (c) => ({ id: c.s });
+  const first = stateChanges(null, [{ id: "a", s: "ask" }, { id: "b", s: "running" }], of);
+  assert.deepEqual(first.arrived, []);
+  const second = stateChanges(first.next, [{ id: "a", s: "ask" }, { id: "b", s: "ask" }, { id: "c", s: "error" }, { id: "d", s: "running" }, { id: "e", s: "ask", sideOf: "a" }], of);
+  assert.deepEqual(second.arrived.map((x) => x.chat.id), ["b", "c"], "a still asks; a new chat that failed is news; side chats never");
+  assert.equal(badgeCount([{ id: "a", s: "ask" }, { id: "b", s: "running" }, { id: "e", s: "ask", sideOf: "a" }], of), 1);
+  const calls = [];
+  const nav = { setAppBadge: (n) => (calls.push(["set", n]), Promise.resolve()), clearAppBadge: () => (calls.push(["clear"]), Promise.resolve()) };
+  assert.equal(setIconBadge(3, nav), true);
+  setIconBadge(0, nav);
+  assert.deepEqual(calls, [["set", 3], ["clear"]]);
+  assert.equal(setIconBadge(2, {}), false, "a browser without badges is left alone");
+});

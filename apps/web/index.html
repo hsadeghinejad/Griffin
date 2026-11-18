@@ -6,6 +6,11 @@
     <meta name="theme-color" content="#1a120c" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <!-- An iPhone's home screen takes a PNG only (the server draws it from this install's icon). -->
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <script>
       // The look before first paint (ui-prefs.js switches it later): the cached prefs, else the skin this
       // browser chose before looks became per-user prefs. No flash of the other look.

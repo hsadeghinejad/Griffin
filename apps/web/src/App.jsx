@@ -2,7 +2,7 @@ import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useReducer, useR
 import { ChevronDown, ListChecks, Menu, Network, PanelRightOpen, Square, Wifi, WifiOff, Zap } from "lucide-react";
 import { Popover } from "radix-ui";
 import { api, navigate, openComposer, preloadPolls, useBrowserRoute, useChats, useHash, usePageRoute, useRoute, useTelegramPerson, useTimeline } from "./api.js";
-import { phoneNow, phoneScreen, unreadFrom, useIsPhone } from "./mobile.js";
+import { badgeCount, phoneNow, phoneScreen, setIconBadge, stateChanges, unreadFrom, useIsPhone } from "./mobile.js";
 import { PhoneBackButton, PhoneChatState, PhoneMoreMenu, PhoneSwitchBar, useEdgeBack, usePhoneBack } from "./components/MobileShell.jsx";
 import { chatState as griffinChatState } from "./chat-list.js";
 import { chatState as karsaraChatState } from "./karsara-chat-list.js";
@@ -238,6 +238,30 @@ export default function App() {
   const unreadLineId = isPhone && unreadLine.chatId === chatId ? unreadLine.id : null;
   // The switcher leaves out job runs: they come and go by themselves and would drown what waits for him.
   const switchChats = useMemo(() => chats.filter((c) => (c.source || "manual") !== "job"), [chats]);
+  // News from the other chats on a phone: one that now asks him something or just failed says so at
+  // the top, with a tap to open it. The first list only takes stock.
+  const knownStates = useRef(null);
+  const openChatId = useRef(chatId);
+  openChatId.current = chatId;
+  useEffect(() => {
+    if (chatsLoading && !chats.length) return;
+    const { next, arrived } = stateChanges(knownStates.current, switchChats, stateOf);
+    knownStates.current = next;
+    if (!isPhone) return;
+    for (const { chat: other, state } of arrived) {
+      if (other.id === openChatId.current) continue;
+      toast(other.title || t("گفتگوی جدید"), {
+        id: `news:${other.id}`,
+        description: state.id === "ask" ? t("منتظر جواب شماست") : t("با خطا تمام شد"),
+        action: { label: t("باز کن"), onClick: () => navigate(other.id) },
+      });
+    }
+  }, [switchChats, stateOf, isPhone, chatsLoading, chats.length]);
+  // The installed app's icon carries how many chats wait for his answer (cleared at zero).
+  const waitingCount = useMemo(() => badgeCount(switchChats, stateOf), [switchChats, stateOf]);
+  useEffect(() => {
+    setIconBadge(waitingCount);
+  }, [waitingCount]);
   // The owner's look and flags from the server; the first load after the update saves this browser's.
   useEffect(() => {
     loadUiPrefs();
