@@ -19,6 +19,7 @@ import { CORE_RULES, installRules } from "../src/prompt.mjs";
 import { agentPayload, importAgent } from "../src/agents/import.mjs";
 import { rulesFor } from "../src/prompt.mjs";
 import { seedExampleAgents } from "./fixture-agents.mjs";
+import { BROWSER_TOOL_NAMES, MY_BROWSER_TOOL_NAMES } from "../src/browser-names.mjs";
 
 function tempStore() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-profiles-"));
@@ -310,6 +311,27 @@ test("a tool the registry newly gives a caller reaches the stored row once; one 
     strip(["show_media"]);
     store.seedAgentProfiles();
     assert.ok(!quota().includes("show_media"));
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("griffin has both browsers: a fresh install, and an older row once (migr:browser-tools)", () => {
+  const { store, dir } = tempStore();
+  try {
+    const browsers = [...BROWSER_TOOL_NAMES, ...MY_BROWSER_TOOL_NAMES];
+    const has = () => store.getAgentProfile("griffin").tools;
+    for (const name of browsers) assert.ok(has().includes(name), `fresh: ${name}`);
+    // A row stored before the browsers reached griffin's list.
+    store.updateAgentProfile("griffin", { tools: has().filter((n) => !browsers.includes(n)) });
+    store.deleteKv("migr:browser-tools");
+    store.seedAgentProfiles();
+    for (const name of browsers) assert.ok(has().includes(name), `migrated: ${name}`);
+    // The owner turns one off afterwards: it stays off.
+    store.updateAgentProfile("griffin", { tools: has().filter((n) => n !== "chrome_cdp") });
+    store.seedAgentProfiles();
+    assert.ok(!has().includes("chrome_cdp"));
   } finally {
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });
