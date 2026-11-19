@@ -5,7 +5,7 @@
 // this UI runs on the official install's data and those settings are shared with griffin.shcn.ir.
 // Kept in its own file so merges from upstream touch as little of the maker's code as possible.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArchiveRestore, ChevronDown, Pin, PinOff, Plus, Search, Settings2, X } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, Pin, PinOff, Plus, Search, X } from "lucide-react";
 import { api, navigate } from "../api.js";
 import { readSetting, writeSetting } from "../brand.js";
 import { textDir } from "../dir.js";
@@ -15,6 +15,7 @@ import { isUnreadChat, seenOf, useSeenVersion } from "../seen.js";
 import { isPlainClick } from "../sidebar-width.js";
 import { focusText } from "../focus.js";
 import { ListStatus } from "./ListStatus.jsx";
+import { NotifyBell } from "./NotifyBell.jsx";
 import { SearchSnippet } from "./SidebarOneList.jsx";
 import { num, t } from "../i18n.js";
 
@@ -38,7 +39,7 @@ export function dotOf(chat) {
   return { tone: "none", label: t("خوانده‌شده") };
 }
 
-/** «+» and the settings gear, beside the agent name at the top of the sidebar. */
+/** «+» and the bell (what waits for the owner, NotifyBell.jsx), beside the agent name at the top of the sidebar. */
 export function CleanTopButtons({ onNewChat, onClose }) {
   return (
     <div className="gc-top-buttons ms-auto flex shrink-0 items-center gap-0.5">
@@ -57,20 +58,8 @@ export function CleanTopButtons({ onNewChat, onClose }) {
       >
         <Plus className="size-[18px]" />
       </a>
-      <a
-        href="#/settings"
-        onClick={(event) => {
-          if (!isPlainClick(event)) return;
-          event.preventDefault();
-          window.location.hash = "/settings";
-          onClose?.();
-        }}
-        className="gc-icon-btn press"
-        title={t("تنظیمات")}
-        aria-label={t("تنظیمات")}
-      >
-        <Settings2 className="size-4" />
-      </a>
+      {/* The bell in the place of the settings gear (owner 2026-11-19); settings stays at the bottom, by the profile. */}
+      <NotifyBell onNavigate={onClose} />
     </div>
   );
 }

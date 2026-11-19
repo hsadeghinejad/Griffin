@@ -3,7 +3,7 @@ import { Popover } from "radix-ui";
 import { Command } from "cmdk";
 import { Check, Folder, FolderGit2, FolderInput, GitBranch, Loader2, Plus, Server, Star } from "lucide-react";
 import { toast } from "sonner";
-import { api, usePolling } from "../api.js";
+import { api, refreshPolled, usePolling } from "../api.js";
 import { FOLDER_BUSY, folderSwitchError, folderSwitchLines } from "../folder-switch.js";
 import { t } from "../i18n.js";
 import { copyText } from "../copy.js";
@@ -131,6 +131,9 @@ function RepoPicker({ repo, onChange, moving = false }) {
     try {
       const out = await api("/api/repos/default", { method: "PUT", body: { repo: name } });
       setDefaultRepo(out.default);
+      // The chip under the picker reads the same list: without this it kept the old default up to
+      // five minutes (2026-11-19: starred a repo, the new chat still opened on the old one).
+      refreshPolled("/api/repos").catch(() => {});
       toast.success(out.default ? t("«{repo}» ریپوی پیش‌فرض چت‌های تازه شد", { repo: out.default }) : t("ریپوی پیش‌فرض برداشته شد"));
     } catch (error) {
       toast.error(String(error?.message || error));
