@@ -413,7 +413,8 @@ export default function App() {
     openComposer(phoneNow());
   }, []);
   useEffect(() => {
-    if (chatId || page) setDraft((d) => (d.groupId || d.mode !== "auto" ? { ...d, groupId: "", mode: "auto" } : d));
+    // The repo picked for one new chat is that chat's too: the next new chat starts on the default again.
+    if (chatId || page) setDraft((d) => (d.groupId || d.mode !== "auto" || d.repo !== null ? { ...d, groupId: "", mode: "auto", repo: null } : d));
   }, [chatId, page]);
   const draftGroup = chat ? null : groups.find((g) => g.id === settings.groupId) || null;
 
