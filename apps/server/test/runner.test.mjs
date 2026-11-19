@@ -854,3 +854,34 @@ test("a kept agent is remade when someone else's words close the shell, and agai
   store.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("a profile change remakes the kept agent on the next message (its new tools reach an open chat)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-runner-stamp-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const made = [];
+  const sdk = {
+    async create() {
+      made.push("create");
+      return makeAgent("agent-1", { sends: [] });
+    },
+    async resume(id) {
+      made.push(`resume:${id}`);
+      return makeAgent(id, { sends: [] });
+    },
+  };
+  let stamp = "v1";
+  const runner = createRunner({ store, sdk, agentOptions: async () => ({}), profileStamp: () => stamp, log: { error() {} } });
+  const chat = store.createChat({ title: "t" });
+  const turn = async (text) => {
+    const { runId } = await runner.send(chat.id, { text });
+    await until(() => store.eventsAfter(chat.id).some((e) => e.type === "run.finished" && e.runId === runId));
+  };
+  await turn("یک");
+  await turn("دو");
+  assert.deepEqual(made, ["create"], "same profile: the kept agent goes on");
+  stamp = "v2";
+  await turn("سه");
+  assert.deepEqual(made, ["create", "resume:agent-1"], "tools changed: remade, same session");
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

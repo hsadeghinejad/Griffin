@@ -1088,6 +1088,8 @@ const runner = createRunner({
   notResumable: (chat) => Boolean(consultOf(store, chat?.id)) || Boolean(inboxHolder.current?.isInboxChat(chat?.id)),
   // A kept agent keeps the options it was made with: his yes, or new words, remake it.
   shellHeld: (chat) => chatTrust.heldOthersWords(chat.id),
+  // A tool turned on or off in the chat's profile remakes its kept agent on the next message.
+  profileStamp: (chat) => store.getAgentProfile(chat.agent || DEFAULT_AGENT)?.updated_at || "",
   providerFor: (chat) => providers[runModel(chat).provider] || providers[DEFAULT_PROVIDER],
   agentOptions: async (chat) => {
     if (genv("CLAUDE_CODE", "on") === "on") await mcpOauth.ensureFresh().catch(() => {});
@@ -1453,14 +1455,14 @@ const runner = createRunner({
 
     // Rules are built from the tools this run really has (after caller filtering and guards).
     approvePendingKnowledge();
-    const ruleOptions = { autoApprove: knowledgeAutoApprove(), agent, caller: quotaCaller, peers, profile, knowledgeRoot: KNOWLEDGE_ROOT, tools: Object.keys(filtered), thirdParty: Boolean(store.getKv(thirdPartyKey(chat.id))), mother: Boolean(mother), autoTrust: KNOWLEDGE_AUTO_TRUST && !desk && chatTrust.ownerRooted(chat.id), isTrustedNote: chatTrust.isTrustedNote, businessDocsLabel: "business_docs_search" in filtered ? businessDocs.promptLabel : "", toolDescriptions: Object.fromEntries(Object.entries(filtered).map(([n, d]) => [n, d?.description || ""])), chrome: access.asOwner && myBrowser.paired() ? (myBrowser.connected() ? "connected" : "paired") : null };
+    const ruleOptions = { autoApprove: knowledgeAutoApprove(), agent, caller: quotaCaller, peers, profile, knowledgeRoot: KNOWLEDGE_ROOT, tools: Object.keys(filtered), thirdParty: Boolean(store.getKv(thirdPartyKey(chat.id))), mother: Boolean(mother), autoTrust: KNOWLEDGE_AUTO_TRUST && !desk && chatTrust.ownerRooted(chat.id), isTrustedNote: chatTrust.isTrustedNote, businessDocsLabel: "business_docs_search" in filtered ? businessDocs.promptLabel : "", toolDescriptions: Object.fromEntries(Object.entries(filtered).map(([n, d]) => [n, d?.description || ""])), chrome: access.asOwner && myBrowser.paired() && "chrome_tabs" in filtered ? (myBrowser.connected() ? "connected" : "paired") : null };
     // A subagent (Claude Code's Agent tool) starts with Claude Code's generic prompt only: it gets the
     // capability map and the rules that bind every agent here (capability-map.mjs, SubagentStart hook).
     const subagentContext = subagentBrief(ruleOptions.tools, { descriptions: ruleOptions.toolDescriptions, chrome: ruleOptions.chrome, ownerName: OWNER.name });
     installRules(cwd, ruleOptions);
     // Claude Code loads the linked memory folder itself; other engines get the index here, only in owner-rooted chats.
     const repoMemory = repoContext?.repo && kindOf(runModel(chat).provider) !== PROVIDER_CLAUDE && chatTrust.ownerRooted(chat.id) ? repoMemoryRules({ configDir: mainConfigDir(), repoDir: path.join(REPOS_ROOT, repoContext.repo) }) : "";
-    const rules = (repoContext ? `${buildRules(ruleOptions)}\n\n${repoRules(repoContext)}${repoMemory ? `\n\n${repoMemory}` : ""}` : buildRules(ruleOptions)) + relatedRules(relatedOpen, channelOf(store, chat)) + (mother ? motherContext(mother.name) : desk ? globalContext() : "") + (inboxChat ? INBOX_PROMPT : "") + (ownerBypass ? BYPASS_NOTE : "") + (fullGrant ? fullAccessNote(fullGrant) : "") + (chatTrust.ownerRooted(chat.id) ? phone.promptLine() : "") + (access.asOwner && myBrowser.paired() ? myBrowser.promptLine() : "") + (shellHeldHere ? SHELL_HELD_NOTE : "");
+    const rules = (repoContext ? `${buildRules(ruleOptions)}\n\n${repoRules(repoContext)}${repoMemory ? `\n\n${repoMemory}` : ""}` : buildRules(ruleOptions)) + relatedRules(relatedOpen, channelOf(store, chat)) + (mother ? motherContext(mother.name) : desk ? globalContext() : "") + (inboxChat ? INBOX_PROMPT : "") + (ownerBypass ? BYPASS_NOTE : "") + (fullGrant ? fullAccessNote(fullGrant) : "") + (chatTrust.ownerRooted(chat.id) ? phone.promptLine() : "") + (access.asOwner && myBrowser.paired() && "chrome_tabs" in filtered ? myBrowser.promptLine() : "") + (shellHeldHere ? SHELL_HELD_NOTE : "");
     const seedMessages = chat.agent_id ? null : seedTurns(chat);
     // «چرا؟»: what this session starts with, kept on the chat (manifest.mjs). Never fails the run.
     try {

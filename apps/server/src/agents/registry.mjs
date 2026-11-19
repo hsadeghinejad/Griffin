@@ -1,5 +1,6 @@
 import { PERSONA } from "../persona.mjs";
 import { genv } from "../env.mjs";
+import { BROWSER_TOOL_NAMES, MY_BROWSER_TOOL_NAMES } from "../browser-names.mjs";
 
 // Agent registry: authority is who is calling, not a property of the agent itself.
 // Quota is enforced by filterTools (tools not in customTools cannot be called). Prompt text
@@ -55,7 +56,9 @@ export const AGENTS = {
   griffin: {
     label: PERSONA.name,
     domain: "دستیار عمومی: مسئله را می‌فهمد، پلن می‌چیند و اگر ایجنت متخصصی هست کار را به او می‌سپارد",
-    tools: CORE_TOOLS,
+    // Both browsers: the sandbox Chromium (every chat) and the owner's own Chrome (index.mjs offers
+    // chrome_* to his own chains only, once paired).
+    tools: [...CORE_TOOLS, ...BROWSER_TOOL_NAMES, ...MY_BROWSER_TOOL_NAMES],
     callers: {
       owner: { tools: "*" },
       scheduler: { tools: SCHEDULER_TOOLS },

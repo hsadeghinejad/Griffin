@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DEFAULT_AGENT, SPECIALIST_AGENTS, registerAgent, specialistsOff, unregisterAgent } from "./agents/registry.mjs";
 import { seedProfilesFromRegistry, unique } from "./agents/profiles.mjs";
+import { BROWSER_TOOL_NAMES, MY_BROWSER_TOOL_NAMES } from "./browser-names.mjs";
 import { normalizeProvider } from "./providers/ids.mjs";
 import { nameOf } from "./profile.mjs";
 
@@ -2284,6 +2285,17 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
           store.updateAgentProfile(profile.id, { tools: [...profile.tools, "consult"] });
         }
         store.setKv("migr:consult", "1");
+      }
+      // One-time: the browsers (browser_* in the sandbox, chrome_* in the owner's own Chrome) reached
+      // the catalog but never the stored griffin row, so it had neither (2026-11-18). Only the mother
+      // agent; a specialist gets them when the owner turns them on.
+      if (!store.getKv("migr:browser-tools")) {
+        const griffin = store.getAgentProfile(DEFAULT_AGENT);
+        if (griffin && !griffin.meta?.allTools && Array.isArray(griffin.tools)) {
+          const add = [...BROWSER_TOOL_NAMES, ...MY_BROWSER_TOOL_NAMES].filter((name) => !griffin.tools.includes(name));
+          if (add.length) store.updateAgentProfile(griffin.id, { tools: [...griffin.tools, ...add] });
+        }
+        store.setKv("migr:browser-tools", "1");
       }
       return inserted;
     },
