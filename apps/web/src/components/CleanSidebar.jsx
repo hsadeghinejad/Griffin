@@ -1,6 +1,7 @@
 // Shecan fork (griffin-dev.shcn.ir): the owner's simple chat list (owner 2026-11-17, mock-up v4, Open WebUI look).
-// One flat list of today's chats — title and one status dot, no sections or tabs; earlier days fold under
-// «بیشتر». Read-only toward the server's list settings: it never writes /api/list-prefs or /api/ui-prefs, because
+// One flat list of the chats — title and one status dot, no sections or tabs; only the archived ones fold under
+// «بیشتر» (owner 2026-11-19: no chat moves there by itself; the archive button is the only way).
+// Read-only toward the server's list settings: it never writes /api/list-prefs or /api/ui-prefs, because
 // this UI runs on the official install's data and those settings are shared with griffin.shcn.ir.
 // Kept in its own file so merges from upstream touch as little of the maker's code as possible.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -22,17 +23,6 @@ export { CLEAN_SIDEBAR } from "../clean-flag.js"; // on: replaces the tabbed lis
 const isUnread = (chat) => isUnreadChat(chat, seenOf(chat.id));
 const stamp = (chat) => new Date(chat.updatedAt || chat.createdAt || 0).getTime() || 0;
 const MORE_KEY = "griffin-dev.sidebar.more";
-// Chats brought back from the archive: the server keeps their old updatedAt (db.mjs updateChat), so without this an
-// old chat would land under «بیشتر» again. Kept in this browser until the chat is archived again.
-const BACK_KEY = "griffin-dev.sidebar.restored";
-const readBack = () => {
-  try {
-    return new Set(JSON.parse(readSetting(BACK_KEY, "[]")));
-  } catch {
-    return new Set();
-  }
-};
-const writeBack = (set) => writeSetting(BACK_KEY, JSON.stringify([...set].slice(-200)));
 
 /**
  * The dot: orange waits for the owner, dark grey is at work, red failed, green has a reply not yet read. A read
@@ -46,25 +36,6 @@ export function dotOf(chat) {
   if (state.failed) return { tone: "bad", label: t("خطا") };
   if (state.unread) return { tone: "ok", label: t("جواب تازه، خوانده‌نشده") };
   return { tone: "none", label: t("خوانده‌شده") };
-}
-
-/**
- * Today's chats on top; anything older that still needs the owner, is at work, is pinned or was brought back from
- * the archive stays there too, so nothing pressing hides under «بیشتر». Newest first.
- */
-export function splitToday(list, { activeId = null, now = Date.now(), back = new Set() } = {}) {
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  const from = start.getTime();
-  const today = [];
-  const earlier = [];
-  for (const chat of [...list].sort((a, b) => stamp(b) - stamp(a))) {
-    const tone = dotOf(chat).tone;
-    // Not the open chat: opening one under «بیشتر» must not move it out and back (owner 2026-11-17).
-    const keep = stamp(chat) >= from || chat.pinned || back.has(chat.id) || tone === "ask" || tone === "run";
-    (keep ? today : earlier).push(chat);
-  }
-  return { today, earlier };
 }
 
 /** «+» and the settings gear, beside the agent name at the top of the sidebar. */
@@ -142,16 +113,8 @@ export function CleanList({ chats, archived = [], loading = false, failed = fals
   // the same on griffin.shcn.ir and every device; an archived chat sits under «بیشتر» with a button to bring it back.
   // The flip shows at once; the next list read confirms it.
   const [flipped, setFlipped] = useState({});
-  const [back, setBack] = useState(readBack);
   const setArchived = (chat, value) => {
     setFlipped((f) => ({ ...f, [chat.id]: value }));
-    setBack((b) => {
-      const next = new Set(b);
-      if (value) next.delete(chat.id);
-      else next.add(chat.id);
-      writeBack(next);
-      return next;
-    });
     api(`/api/chats/${chat.id}`, { method: "PATCH", body: { archived: value } }).catch(() =>
       setFlipped((f) => {
         const next = { ...f };
@@ -193,13 +156,14 @@ export function CleanList({ chats, archived = [], loading = false, failed = fals
     if (q) return filterChats(searchChats([...own, ...done], query, bodyHits.q === q ? bodyHits.hits : null), filter, isUnread, { keepId: activeId });
     return filter !== "all" ? filterChats(own, filter, isUnread, { keepId: activeId }) : null;
   }, [own, done, query, q, bodyHits, filter, activeId, seenVersion]);
+  // Every chat that is not archived stays in the list, whatever its day; «بیشتر» holds only the archive.
   const { pinned, today, earlier } = useMemo(() => {
     const born = (c) => new Date(c.createdAt || 0).getTime() || 0;
     const pins = own.filter((c) => c.pinned).sort((a, b) => born(a) - born(b) || String(a.id).localeCompare(String(b.id)));
-    const split = splitToday(own.filter((c) => !c.pinned), { activeId, back });
-    const later = [...split.earlier, ...done.map((c) => (c.archived ? c : { ...c, archived: true }))].sort((a, b) => stamp(b) - stamp(a));
-    return { pinned: pins, today: split.today, earlier: later };
-  }, [own, done, activeId, back, seenVersion]);
+    const live = own.filter((c) => !c.pinned).sort((a, b) => stamp(b) - stamp(a));
+    const later = done.map((c) => (c.archived ? c : { ...c, archived: true })).sort((a, b) => stamp(b) - stamp(a));
+    return { pinned: pins, today: live, earlier: later };
+  }, [own, done]);
   const rowActions = { onArchive: setArchived, onPin: setPinned };
 
   const open = (id) => {
