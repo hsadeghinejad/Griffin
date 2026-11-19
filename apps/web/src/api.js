@@ -267,7 +267,7 @@ function polledEntry(path) {
         data = null;
       }
     }
-    polled.set(path, { data, at: 0, asking: null });
+    polled.set(path, { data, at: 0, asking: null, listeners: new Set() });
   }
   return polled.get(path);
 }
@@ -277,6 +277,8 @@ function askPolled(path) {
     .then((value) => {
       entry.data = value;
       entry.at = Date.now();
+      // Every hook on this path draws the new answer, not only the one whose timer asked.
+      for (const listener of entry.listeners) listener(value);
       if (KEPT_POLLS.includes(path)) {
         try {
           localStorage.setItem(keptPollKey(path), JSON.stringify(value));
@@ -290,6 +292,10 @@ function askPolled(path) {
       entry.asking = null;
     });
   return entry.asking;
+}
+/** After a change the list depends on (the default repo was starred): ask now, every hook redraws. */
+export function refreshPolled(path) {
+  return askPolled(path);
 }
 /** At the app's start: the composer's lists are in hand before any composer needs them. */
 export function preloadPolls() {
@@ -305,6 +311,8 @@ export function usePolling(path, intervalMs) {
     let timer;
     const entry = polledEntry(path);
     if (entry.data) setData(entry.data);
+    const listener = (value) => alive && setData(value);
+    entry.listeners.add(listener);
     const tick = async () => {
       try {
         const value = await askPolled(path);
@@ -320,6 +328,7 @@ export function usePolling(path, intervalMs) {
     return () => {
       alive = false;
       clearTimeout(timer);
+      entry.listeners.delete(listener);
     };
   }, [path, intervalMs]);
   return data;
