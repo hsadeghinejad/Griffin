@@ -13,6 +13,7 @@ import {
 import { ToolCard } from "./Tool.jsx";
 import { formatAnsweredAt, formatDuration, splitRun, toolProps, WorkLog } from "./Work.jsx";
 import { textDir } from "../dir.js";
+import { breakInlineLists, continueList } from "../lists.js";
 import { DirBlock } from "./DirBlock.jsx";
 import { Dialog } from "radix-ui";
 import { filesLine, rewindChoices, textBackToBox } from "../rewind.js";
@@ -48,6 +49,7 @@ import { answerItems, chapterAnchor } from "../chat-tools.js";
 import { ChapterDivider, ChapterToc, ChatSuggestions, SuggestionCard } from "./ChatTools.jsx";
 import { tr } from "../fill.js";
 import { useFlag, useLook, useUiPrefs } from "../ui-prefs.js";
+import { CLEAN_SIDEBAR } from "../clean-flag.js"; // Shecan fork
 import { MessageBoundary } from "../boundary.js";
 import { useAutosize } from "../autosize.js";
 import { escCancels } from "../keys.js";
@@ -56,6 +58,8 @@ import { answerTokens } from "../tokens-format.js";
 import { MentionPart } from "./Mention.jsx";
 
 const ChatContext = createContext({ chatId: null, readOnly: false, settled: { current: true } });
+// The message the phone's «از اینجا نخوانده‌اید» line sits above (App.jsx, mobile.js unreadFrom), or null.
+const UnreadLineContext = createContext(null);
 
 // A message that arrives into a thread already on screen fades in; the ones a chat opens with do not,
 // or every switch would fade the whole page.
@@ -161,6 +165,8 @@ export function Thread({
   effort = "",
   onEffortChange,
   composerTop = null,
+  unreadLineId = null,
+  switchBar = null, // the phone's «۲ منتظر شما · ۳ در کار» bar right above the chat box (MobileShell.jsx)
   compact = false,
   placeholder = "",
   board = null,
@@ -172,6 +178,7 @@ export function Thread({
   const chatContext = useMemo(() => ({ chatId, readOnly, settled }), [chatId, readOnly]);
   return (
     <ChatContext.Provider value={chatContext}>
+    <UnreadLineContext.Provider value={unreadLineId}>
     <ThreadPrimitive.Root data-griffin-chat="" className="flex h-full min-h-0 flex-col">
       {header}
       {readOnly ? null : <SelectionActions canSide={canSide} />}
@@ -190,6 +197,7 @@ export function Thread({
         effort={effort}
         onEffortChange={onEffortChange}
         composerTop={composerTop}
+        switchBar={switchBar}
         compact={compact}
         placeholder={placeholder}
         board={board}
@@ -198,6 +206,7 @@ export function Thread({
         onLoadEarlier={onLoadEarlier}
       />
     </ThreadPrimitive.Root>
+    </UnreadLineContext.Provider>
     </ChatContext.Provider>
   );
 }
@@ -250,7 +259,7 @@ function LoadEarlier({ earlier, onLoad }) {
   );
 }
 
-function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles, onSuggestion, mode, model, onModeChange, onModelChange, effort, onEffortChange, composerTop, compact, placeholder, board, loading = false, earlier = 0, onLoadEarlier = null }) {
+function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles, onSuggestion, mode, model, onModeChange, onModelChange, effort, onEffortChange, composerTop, switchBar = null, compact, placeholder, board, loading = false, earlier = 0, onLoadEarlier = null }) {
   // New chat page: the box is docked at the bottom like in a chat; the owner's
   // board — or, with nothing on it, the welcome and suggestions — fills the page above it. The
   // side chat (compact) keeps its composer in the middle.
@@ -260,7 +269,9 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
   // «کارهای منتظر شما و در جریان» off (ui-prefs.js): Karsara's centred home page — the blurb, the
   // setup card and the composer in the middle, no board.
   const karsara = useLook() === "karsara";
-  const homeBoard = useFlag("homeBoard");
+  // Shecan fork (owner 2026-11-17): the new-chat page is minimal like Claude Desktop — no board, whatever the
+  // shared flag says (griffin.shcn.ir keeps it).
+  const homeBoard = useFlag("homeBoard") && !CLEAN_SIDEBAR;
   const docked = showHero && !compact && homeBoard;
   const composerProps = { agentLabel, mode, model, agent, onModeChange, onModelChange, effort, onEffortChange, top: composerTop, compact, placeholder };
   // A chat opens at its end in the frame it first draws, not at its top and then a jump down.
@@ -309,6 +320,7 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
               </ThreadPrimitive.ScrollToBottom>
               <ThreadTools />
               {runInfo}
+              {switchBar}
             </>
           )}
           {/* The new chat page keeps its own composer (mode names, effort under the box), docked. */}
@@ -322,7 +334,7 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
 // docked: the composer is in the page's footer (ThreadBody), so the hero leaves its slot empty.
 function WelcomeHero({ agent, agentLabel, recentTitles, onSuggestion, mode, model, onModeChange, onModelChange, effort, onEffortChange, top, compact, board, docked = false }) {
   const meta = agentMeta(agent);
-  const homeBoard = useFlag("homeBoard");
+  const homeBoard = useFlag("homeBoard") && !CLEAN_SIDEBAR; // Shecan fork: see ThreadBody
   const suggestions = useMemo(
     () => pickSuggestions(agent, { count: 4, recentTitles, salt: String(recentTitles[0] || "") }),
     [agent, recentTitles],
@@ -347,6 +359,20 @@ function WelcomeHero({ agent, agentLabel, recentTitles, onSuggestion, mode, mode
   const bottom = board && !compact ? board.bottom : null;
 
   // Board off: one quiet line, what is not connected yet, the composer. No glyph, no pills, no motion.
+  // Shecan fork: Claude Desktop's new chat — the agent's mark and one greeting, what is not connected yet, the
+  // composer. Nothing else.
+  if (!homeBoard && CLEAN_SIDEBAR) {
+    return (
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 py-6">
+        <h2 className="flex items-center justify-center gap-3 text-center text-3xl font-normal tracking-tight text-foreground/90" dir="rtl">
+          <AgentGlyph id={agent} className="size-9" />
+          <span>{t("امروز روی چی کار کنیم؟")}</span>
+        </h2>
+        {compact ? null : <SetupCard />}
+        {composer}
+      </div>
+    );
+  }
   if (!homeBoard) {
     return (
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 py-6">
@@ -527,11 +553,31 @@ function chatDir(value) {
 
 // One bad message never blanks the thread: it alone shows «نمایش این پیام ممکن نشد».
 function SafeUserMessage() {
-  return <MessageBoundary><UserMessage /></MessageBoundary>;
+  return <><UnreadLine /><MessageBoundary><UserMessage /></MessageBoundary></>;
 }
 
 function SafeAssistantMessage() {
-  return <MessageBoundary><AssistantMessage /></MessageBoundary>;
+  return <><UnreadLine /><MessageBoundary><AssistantMessage /></MessageBoundary></>;
+}
+
+// «از اینجا نخوانده‌اید» above the first message he has not seen; the chat opens there, not at its end
+// (the round «↓» still jumps to the end).
+function UnreadLine() {
+  const lineId = useContext(UnreadLineContext);
+  const messageId = useAuiState((s) => s.message.id);
+  const ref = useRef(null);
+  const here = Boolean(lineId) && lineId === messageId;
+  useEffect(() => {
+    if (!here) return undefined;
+    const frame = requestAnimationFrame(() => ref.current?.scrollIntoView({ block: "start" }));
+    return () => cancelAnimationFrame(frame);
+  }, [here]);
+  if (!here) return null;
+  return (
+    <div ref={ref} role="separator" className="my-3 flex scroll-mt-3 items-center gap-2 text-[11px] font-medium text-signal before:h-px before:flex-1 before:bg-signal/40 after:h-px after:flex-1 after:bg-signal/40">
+      <span>{t("از اینجا نخوانده‌اید")}</span>
+    </div>
+  );
 }
 
 // A tg.note (runtime.jsx noteMessage): a report card or one quiet line, in the thread's time order.
@@ -1044,7 +1090,7 @@ function MarkdownText({ text, status, compact = false }) {
   return (
     <div className={`sd-block ${compact ? "leading-7" : "g-answer leading-8"} [&_pre]:my-2`} dir={dir}>
       <Streamdown dir={dir} BlockComponent={DirBlock} plugins={plugins} controls={controls} isAnimating={status?.type === "running"} shikiTheme={shikiTheme} translations={answerLabels}>
-        {text}
+        {breakInlineLists(text)}
       </Streamdown>
     </div>
   );
@@ -1510,10 +1556,29 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
     setText([text, boxText.current].filter((s) => s?.trim()).join("\n"));
     focusInput();
   };
+  // The list step at the caret, written as typing is (one undo step) or through the box's text.
+  const continueListAt = (box) => {
+    if (!box) return false;
+    const step = continueList(box.value, box.selectionStart, box.selectionEnd);
+    if (!step) return false;
+    box.setSelectionRange(step.from, step.to);
+    const typed = step.insert ? document.execCommand?.("insertText", false, step.insert) : step.from === step.to || document.execCommand?.("delete");
+    if (!typed) {
+      setText(box.value.slice(0, step.from) + step.insert + box.value.slice(step.to));
+      requestAnimationFrame(() => box.setSelectionRange(step.caret, step.caret));
+    }
+    return true;
+  };
   // Only quotes in the box (a reply with nothing typed): the composer itself cannot send an empty
   // box, so Enter (Ctrl+Enter on a phone) sends them here; Ctrl/⌘+Shift+Enter sends them «فوری».
   const onInputKey = (event) => {
     if (event.key !== "Enter" || event.nativeEvent?.isComposing) return;
+    // A list line: Enter (or the new-line Shift+Enter) starts the next item instead of sending; on
+    // an empty item it ends the list. Ctrl/⌘+Enter still sends; the «/» and @ lists took theirs first.
+    if (!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey && !shiftEnterSends(touch, event) && continueListAt(event.currentTarget)) {
+      event.preventDefault();
+      return;
+    }
     // ENTER_KEY=shiftEnter: the library's Enter is off, so Shift+Enter sends the box from here.
     if (shiftEnterSends(touch, event) && !quotesOnly) {
       if (!composerText.trim() && !hasAttached) return;

@@ -30,6 +30,7 @@ import { groupOrder, sectionDrag } from "../drag.js";
 import { chatDragProps, groupDragProps, useSectionDrop } from "./SidebarDrag.jsx";
 
 import { askAlert, askConfirm, askPrompt } from "../dialog.jsx";
+import { PhoneChips, PhoneNewButton } from "./MobileShell.jsx";
 
 // The sidebar's one list (flag «یک فهرست برای همه», ui-prefs.js): Karsara's own list (karsara-live
 // Sidebar.jsx, release a9c3e3ee51bc), kept as close to it as Griffin's data allows, drawn inside the one
@@ -117,7 +118,7 @@ function useServerGroupBy(initial) {
   return [value, set];
 }
 
-export function OneList({ chats, archived, groups = [], looseAt = null, loading = false, failed = false, onRetry = null, onNewChat = null, activeId, onClose, nav = null, karsara = true }) {
+export function OneList({ chats, archived, groups = [], looseAt = null, loading = false, failed = false, onRetry = null, onNewChat = null, activeId, onClose, nav = null, karsara = true, phone = false }) {
   const inboxOn = useFlag("inboxRow");
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(true);
@@ -234,6 +235,9 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
         </label>
       </div>
 
+      {/* The phone's first screen is this list: its state chips sit under the search (MobileShell.jsx). */}
+      {phone && !showArchived ? <PhoneChips list={list} filter={filter} onFilter={setFilter} filterChats={filterChats} isUnread={isUnread} /> : null}
+
       {/* Only «جدید» and the search stay fixed; everything else scrolls with the chat list (owner, 2026-10-11). */}
       {nav?.top}
 
@@ -284,6 +288,7 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
             {showArchived ? t("بازگشت به گفتگوها") : t("بایگانی ({length})", { length: archived.length })}
           </button>
         ) : null}
+        {phone ? <PhoneNewButton onClick={() => startChat(null)} /> : null}
       </nav>
     </>
   );

@@ -1471,3 +1471,18 @@ html:not([data-look="karsara"]) .g-repo-top:has([data-state="open"]) {
 /* Words the sidebar's search found inside the opened chat (focus.js focusText), and in a row's snippet. */
 ::highlight(search-hit) { background-color: color-mix(in srgb, #facc15 55%, transparent); color: inherit; }
 .search-snippet mark { background: color-mix(in srgb, #facc15 45%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
+
+/* The phone (mobile.js, below md): a wide code block, table or tool output scrolls sideways inside
+   itself and the thread never does; a long word or link in plain text breaks instead of pushing the
+   page wider. Every look. */
+@media (max-width: 767px) {
+  [data-griffin-thread] { overflow-x: hidden; }
+  [data-griffin-thread] :is(.sd-block, .g-tool-body, [data-streamdown="code-block"], [data-streamdown="table-wrapper"]) { min-width: 0; max-width: 100%; }
+  [data-griffin-thread] :is(pre, [data-streamdown="code-block-body"], .g-tool-body) { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+  [data-griffin-thread] [data-streamdown="table-wrapper"] > div:has(> [data-streamdown="table"]),
+  [data-griffin-thread] :is(div, figure):has(> table) { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+  /* Columns keep a readable width and the table scrolls; a long cell wraps within its column. */
+  [data-griffin-thread] [data-streamdown="table"] { width: max-content; min-width: 100%; }
+  [data-griffin-thread] [data-streamdown="table"] :is(th, td) { max-width: 18rem; }
+  [data-griffin-thread] .sd-block :is(p, li, blockquote) { overflow-wrap: anywhere; }
+}

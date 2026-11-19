@@ -267,7 +267,7 @@ function polledEntry(path) {
         data = null;
       }
     }
-    polled.set(path, { data, at: 0, asking: null });
+    polled.set(path, { data, at: 0, asking: null, listeners: new Set() });
   }
   return polled.get(path);
 }
@@ -277,6 +277,8 @@ function askPolled(path) {
     .then((value) => {
       entry.data = value;
       entry.at = Date.now();
+      // Every hook on this path draws the new answer, not only the one whose timer asked.
+      for (const listener of entry.listeners) listener(value);
       if (KEPT_POLLS.includes(path)) {
         try {
           localStorage.setItem(keptPollKey(path), JSON.stringify(value));
@@ -290,6 +292,10 @@ function askPolled(path) {
       entry.asking = null;
     });
   return entry.asking;
+}
+/** After a change the list depends on (the default repo was starred): ask now, every hook redraws. */
+export function refreshPolled(path) {
+  return askPolled(path);
 }
 /** At the app's start: the composer's lists are in hand before any composer needs them. */
 export function preloadPolls() {
@@ -305,6 +311,8 @@ export function usePolling(path, intervalMs) {
     let timer;
     const entry = polledEntry(path);
     if (entry.data) setData(entry.data);
+    const listener = (value) => alive && setData(value);
+    entry.listeners.add(listener);
     const tick = async () => {
       try {
         const value = await askPolled(path);
@@ -320,6 +328,7 @@ export function usePolling(path, intervalMs) {
     return () => {
       alive = false;
       clearTimeout(timer);
+      entry.listeners.delete(listener);
     };
   }, [path, intervalMs]);
   return data;
@@ -357,14 +366,29 @@ export function useTelegramPerson() {
   return /^#\/telegram\/([0-9a-f-]{36})$/.exec(hash)?.[1] || null;
 }
 
+/** The address after «#», as the hash routes see it (the phone's list and compose screens, mobile.js). */
+export function useHash() {
+  return useSyncExternalStore(subscribeHash, () => window.location.hash);
+}
+
 export function useRoute() {
   const hash = useSyncExternalStore(subscribeHash, () => window.location.hash);
   const match = hash.match(/^#\/c\/([0-9a-f-]{36})$/);
   return match ? match[1] : null;
 }
 
-export function navigate(chatId) {
-  window.location.hash = chatId ? `/c/${chatId}` : "/";
+// Leaving a new chat's box («#/new», the phone's compose screen) replaces its history entry, so the
+// phone's back from the chat it created lands on the list, not on an empty box (mobile.js).
+export function navigate(chatId, { replace = false } = {}) {
+  const hash = chatId ? `#/c/${chatId}` : "#/";
+  if (replace || window.location.hash === "#/new") window.location.replace(hash);
+  else window.location.hash = hash;
+}
+
+/** A new chat's box: «#/new» on a phone (its own screen, so back returns to the list), «#/» elsewhere. */
+export function openComposer(phone) {
+  if (phone) window.location.hash = "/new";
+  else navigate(null);
 }
 
 export function fileToImage(file) {

@@ -100,7 +100,7 @@ test("the filter outlives the phone drawer and Settings: App holds it for both s
   assert.match(side, /export function Sidebar\(\{[^}]*filter = "all", onFilter/);
   assert.match(app, /const \[sidebarFilter, setSidebarFilter\] = useState\("all"\)/, "per visit: a reload clears it");
   const sidebars = app.split("<Sidebar").slice(1).map((block) => block.slice(0, block.indexOf("/>")));
-  assert.equal(sidebars.length, 2, "the desktop sidebar and the phone drawer");
+  assert.equal(sidebars.length, 3, "the desktop sidebar, the phone drawer and the phone's list screen");
   for (const block of sidebars) {
     assert.match(block, /filter=\{sidebarFilter\}/);
     assert.match(block, /onFilter=\{setSidebarFilter\}/);

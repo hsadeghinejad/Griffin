@@ -1,0 +1,124 @@
+/* Shecan fork (griffin-dev.shcn.ir): the Open WebUI look for the Griffin skin (owner 2026-11-17, mock-up v4) —
+   a soft grey sidebar with borderless rounded rows, a pill composer, the owner's messages in a grey bubble.
+   Only under data-look="griffin"; the Karsara skin is untouched. Rows: components/CleanSidebar.jsx. */
+[data-look="griffin"] {
+  --gc-side: color-mix(in oklab, var(--background) 94%, var(--foreground) 6%);
+  --gc-hover: color-mix(in oklab, var(--background) 88%, var(--foreground) 12%);
+  --gc-active: color-mix(in oklab, var(--background) 84%, var(--foreground) 16%);
+}
+[data-look="griffin"] .g-sidebar { background: var(--gc-side); }
+[data-look="griffin"] .g-sidebar .g-user-bar { background: transparent; }
+[data-look="griffin"] .g-sidebar .g-user-bar:hover { background: var(--gc-hover); }
+
+.gc-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; border-radius: 10px;
+  color: var(--muted-foreground);
+}
+.gc-icon-btn:hover { background: var(--gc-hover); color: var(--foreground); }
+
+.gc-search {
+  border-radius: 12px;
+  color: var(--muted-foreground);
+}
+.gc-search:hover, .gc-search:focus-within { background: var(--gc-hover); }
+
+.gc-row {
+  display: flex; align-items: center;
+  min-height: 34px; padding-inline-start: 4px;
+  border-radius: 12px;
+  font-size: 13.5px; color: var(--foreground);
+}
+.gc-row:hover { background: var(--gc-hover); }
+.gc-row[data-active] { background: var(--gc-active); font-weight: 600; }
+.gc-row[data-unread] { font-weight: 700; }
+.gc-link { display: flex; flex: 1; min-width: 0; align-items: center; align-self: stretch; padding-block: 6px; padding-inline: 4px 6px; }
+
+/* The dot's place: the dot, and on hover (or keyboard focus) the archive / restore button. */
+.gc-slot {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 8px;
+  color: var(--muted-foreground);
+}
+.gc-slot-icon { display: none; }
+.gc-row:hover .gc-slot-icon, .gc-slot:focus-visible .gc-slot-icon { display: block; }
+.gc-row:hover .gc-slot .gc-dot, .gc-slot:focus-visible .gc-dot { display: none; }
+.gc-slot:hover { background: var(--gc-active); color: var(--foreground); }
+
+/* The row's pin, at its end: on hover (always on a touch screen, faintly). No CSS transform (see .gc-slot). */
+.gc-pin {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; margin-inline-end: 4px; border-radius: 8px;
+  color: var(--muted-foreground); visibility: hidden;
+}
+.gc-row:hover .gc-pin, .gc-pin:focus-visible { visibility: visible; }
+.gc-pin:hover { background: var(--gc-active); color: var(--foreground); }
+@media (hover: none) { .gc-pin { visibility: visible; opacity: 0.45; } }
+.gc-label { padding: 4px 10px 2px; font-size: 11.5px; font-weight: 600; color: var(--muted-foreground); }
+.gc-gap { height: 10px; }
+
+.gc-dot { flex: none; width: 8px; height: 8px; border-radius: 9999px; }
+.gc-dot-ask { background: #f97316; }
+.gc-dot-ok { background: #22c55e; }
+.gc-dot-bad { background: #ef4444; }
+.gc-dot-run { background: #525252; animation: gc-pulse 1.6s ease-in-out infinite; }
+.dark .gc-dot-run { background: #a3a3a3; }
+@keyframes gc-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .gc-dot-run { animation: none; } }
+
+.gc-more {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  margin-top: 6px; padding: 7px 10px;
+  border-radius: 12px;
+  font-size: 13px; color: var(--muted-foreground);
+}
+.gc-more:hover { background: var(--gc-hover); color: var(--foreground); }
+
+/* The composer as a pill; the owner's own messages in a soft grey bubble. */
+[data-look="griffin"] .composer-box.g-composer {
+  border-radius: 28px;
+  border-color: var(--border);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.05);
+}
+[data-look="griffin"] .composer-box.g-composer:focus-within { border-color: color-mix(in oklab, var(--border) 60%, var(--foreground) 40%); }
+[data-look="griffin"] .g-user-bubble {
+  border-radius: 24px;
+  background: var(--gc-hover);
+  color: var(--foreground);
+}
+
+/* The bell beside «+» (components/NotifyBell.jsx, owner 2026-11-19): its count, and the panel's tags and buttons. */
+.gc-bell[data-open] { background: var(--gc-active, var(--muted)); color: var(--foreground); }
+.gc-badge {
+  position: absolute; top: -3px; inset-inline-end: -4px;
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9999px;
+  display: grid; place-items: center;
+  background: #f97316; color: #fff; font-size: 11px; font-weight: 700; line-height: 1;
+  border: 2px solid var(--gc-side, var(--background));
+}
+@media (pointer: coarse) {
+  .gc-top-buttons .gc-icon-btn { width: 44px; height: 44px; border-radius: 12px; }
+  .gc-top-buttons .gc-icon-btn svg { width: 20px; height: 20px; }
+  .gc-badge { top: 3px; inset-inline-end: 1px; }
+}
+.gc-ntag { flex: none; border-radius: 6px; padding: 0 7px; font-size: 11px; background: var(--muted); color: var(--muted-foreground); }
+.gc-ntag-access { background: color-mix(in oklab, #f97316 15%, transparent); color: #c2560c; }
+.gc-ntag-approval { background: color-mix(in oklab, #ef4444 13%, transparent); color: #b42318; }
+.gc-ntag-question { background: color-mix(in oklab, #3b82f6 14%, transparent); color: #2457c5; }
+.dark .gc-ntag-access { color: #fdba74; }
+.dark .gc-ntag-approval { color: #fca5a5; }
+.dark .gc-ntag-question { color: #93c5fd; }
+.gc-nbtn {
+  display: inline-flex; align-items: center; gap: 5px;
+  min-height: 30px; padding: 0 11px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--card);
+  font-size: 12px; color: var(--foreground);
+}
+.gc-nbtn:hover { background: var(--muted); }
+.gc-nbtn:disabled { opacity: 0.5; }
+.gc-nbtn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+.gc-nbtn-primary:hover { background: color-mix(in oklab, var(--primary) 88%, black); }
+.gc-nbtn-no { color: var(--bad); }
+.gc-nbtn-opt { border-radius: 9999px; }
+.gc-nbtn-opt[data-on] { border-color: var(--primary); background: color-mix(in oklab, var(--primary) 12%, transparent); }
+@media (pointer: coarse) { .gc-nbtn { min-height: 44px; padding: 0 15px; font-size: 13px; } }
