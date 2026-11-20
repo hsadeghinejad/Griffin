@@ -17,5 +17,10 @@
   "دوباره باز شود": "Reopen",
   "بسته شد {when}": "Closed {when}",
   "آخرین حرف {when}": "Last talked {when}",
-  "دارم این گفتگو را می‌خوانم…": "Reading this chat…"
+  "دارم این گفتگو را می‌خوانم…": "Reading this chat…",
+  "مسئلهٔ «{title}» را ادامه بده.": "Continue the issue “{title}”.",
+  "مانده: {steps}": "Left: {steps}",
+  "ادامهٔ این مسئله": "Continue this issue",
+  "در کادر پیام نوشته شد؛ بفرستید یا ویرایش کنید.": "Written in the message box: send it or edit it first.",
+  "؛ ": "; "
 }

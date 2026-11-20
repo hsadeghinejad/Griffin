@@ -239,7 +239,7 @@ export function ChatPane({ chatId, pane, dispatch, available, plan, act, onSend,
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         {tab === "plan" ? <PlanView plan={plan} act={act} onRefine={onRefine} /> : null}
-        {tab === "issues" ? <ChatIssues chatId={chatId} data={issues} reload={reloadIssues} /> : null}
+        {tab === "issues" ? <ChatIssues chatId={chatId} data={issues} reload={reloadIssues} onResumed={() => { if (window.innerWidth < 768) dispatch({ type: "close" }); }} /> : null}
         {tab === "changes" ? <ChangesView chatId={chatId} onSend={onSend} /> : null}
         {terminalSeen ? <div className={tab === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><Terminals key={chatId} chatId={chatId} /></div> : null}
         {tab === "browser" ? <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded onClose={() => dispatch({ type: "closeTab", id: "browser" })} /> : null}
