@@ -1,14 +1,14 @@
-// The owner's issues board (owner 2026-11-20: «چون تعداد چت ها زیاده مسئله ایی که داریم رو گم میکنم میخوام یه
-// جا باشه که لیست مسایل مطرح شده خیلی خلاصه و ساده باشه و اینکه بفهمم کدوما حل شده بحث روی کدومه و کدوما
-// مونده»). After a run of one of his own chats ends, a tool-less model reads what was said since the last
-// read and updates the list: a new issue, a step done on an old one, an issue another chat already raised
-// (one issue, both chats), or resolved. kv "issues" = { seq, items: [issue] }; kv issuescan:<chatId> =
-// { at } — the time of the last message already read. One chat at a time, one queue: the list is one
-// blob, and a burst of finished runs must not become a burst of model calls.
+// Each chat's issues (owner 2026-11-20: «چون تعداد چت ها زیاده مسئله ایی که داریم رو گم میکنم…»; then
+// «فقط میخوام داخل چت باشه»): the problems raised in a chat, which are resolved, being discussed or left,
+// shown by the chat's «مسائل» button. After a run of one of his own chats ends, a tool-less model reads
+// what was said since the last read and updates the list: a new issue, a step done on an old one, an issue
+// another chat already raised (one issue, both chats), or resolved. kv "issues" = { seq, items: [issue] };
+// kv issuescan:<chatId> = { at } — the time of the last message already read. One chat at a time, one
+// queue: the list is one blob, and a burst of finished runs must not become a burst of model calls.
 //
 // issue = { id, title, summary, status: "open"|"discussing"|"resolved", done[], doing[], todo[], waiting,
 //           chats: [chatId], createdAt, updatedAt, closedAt?, by?: "owner" }
-// What the page shows as «مانده» is status open, or «در حال بحث» nobody touched for a day.
+// What the chat shows as «مانده» is status open, or «در حال بحث» nobody touched for a day.
 
 import { finalText, foldEvents, wholeRun } from "@griffin/timeline";
 import { maskText } from "./redact.mjs";
@@ -283,7 +283,6 @@ export function editIssue(store, id, change, now = new Date().toISOString()) {
 }
 
 export function issueRoutes(api, { store, tracker }) {
-  api.get("/api/issues", (c) => c.json({ ...issuesView(store), pending: tracker?.pending() || 0 }));
   api.get("/api/chats/:id/issues", (c) => {
     const chat = store.getChat(c.req.param("id"));
     if (!chat) return c.json({ error: "not found" }, 404);

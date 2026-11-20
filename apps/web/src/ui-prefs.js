@@ -14,7 +14,6 @@ export const LOOKS = [
 const LOOK_IDS = LOOKS.map((l) => l.id);
 
 export const NAV_ITEMS = [
-  { id: "issues", label: t("مسائل") },
   { id: "telegram", label: t("تلگرام") },
   { id: "jobs", label: t("جاب") },
   { id: "incidents", label: t("حادثه‌ها") },
@@ -76,8 +75,7 @@ const FLAG_KEYS = FLAGS.map((f) => f.key);
 
 // The sections of the sidebar that are HIDDEN in each preset (they go under «بیشتر», or nowhere): not a switch, a list.
 // «ایجنت‌های همکاران» shows by default in both. (A module page is shown unless hidden.)
-// «مسائل» (issues) shows in both by default: it is the one place listing every open problem (owner 2026-11-20).
-const NAV_PRESET = { griffin: NAV_IDS.filter((id) => id !== "peers" && id !== "issues"), karsara: ["telegram", "incidents", "workbench"] };
+const NAV_PRESET = { griffin: NAV_IDS.filter((id) => id !== "peers"), karsara: ["telegram", "incidents", "workbench"] };
 
 /** A preset: the look and every flag as that product draws it. */
 export function presetOf(look) {

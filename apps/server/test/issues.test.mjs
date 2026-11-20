@@ -91,11 +91,10 @@ test("the tracker reads a chat, then only what was said after, and the routes se
 
   const app = new Hono();
   issueRoutes(app, { store, tracker });
-  const all = await (await app.request("/api/issues")).json();
+  const all = await (await app.request(`/api/chats/${chat.id}/issues`)).json();
   assert.equal(all.issues.length, 1);
   assert.deepEqual(all.issues[0].chats, [{ id: chat.id, title: "بکاپ دیتابیس", archived: false }]);
   assert.deepEqual(all.counts, { open: 0, discussing: 0, resolved: 1 });
-  assert.equal((await (await app.request(`/api/chats/${chat.id}/issues`)).json()).issues.length, 1);
   assert.equal((await (await app.request(`/api/chats/${other.id}/issues`)).json()).issues.length, 0);
   const reopened = await app.request("/api/issues/i1", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "open" }) });
   assert.equal(reopened.status, 200);
