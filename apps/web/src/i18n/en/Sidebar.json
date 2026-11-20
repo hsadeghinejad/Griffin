@@ -82,5 +82,12 @@
   "بخش‌های دیگر": "More sections",
   "بیشتر": "More",
   "تنظیم بخش‌های منو…": "Customize menu sections…",
-  "نتیجه‌ها ({n})": "Results ({n})"
+  "نتیجه‌ها ({n})": "Results ({n})",
+  "برداشتن سنجاق «{title}»": "Unpin “{title}”",
+  "برگرداندن «{title}» از بایگانی": "Restore “{title}” from the archive",
+  "جواب تازه، خوانده‌نشده": "New answer, unread",
+  "سنجاق کردن": "Pin",
+  "سنجاق کردن «{title}»": "Pin “{title}”",
+  "کارم تمام شد: بایگانی «{title}»": "Done with it: archive “{title}”",
+  "گفتگوی بی‌نام": "Untitled chat"
 }

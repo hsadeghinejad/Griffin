@@ -10,9 +10,9 @@ import { useEffect, useRef, useState } from "react";
 import { CLEAN_SIDEBAR } from "../clean-flag.js";
 import { Dialog, Popover } from "radix-ui";
 import { Command } from "cmdk";
-import { AlarmClock, ChevronUp, Command as CommandIcon, Grip, MessageCircle, MessageSquare, PanelLeftClose, Pin, PinOff, Plus, Radar, Search, Settings2, Store, TerminalSquare, Users } from "lucide-react";
+import { AlarmClock, ChevronUp, CircleDot, Command as CommandIcon, Grip, MessageCircle, MessageSquare, PanelLeftClose, Pin, PinOff, Plus, Radar, Search, Settings2, Store, TerminalSquare, Users } from "lucide-react";
 import { orderNav } from "../drag.js";
-import { moduleNavItems, sectionOn } from "../modules.js";
+import { moduleNavItems, SECTION_MODULE, sectionOn } from "../modules.js";
 import { useModuleBadges, useModuleList, useModuleRoute } from "../module-hooks.js";
 import { badgeText } from "../chat-tools.js";
 import { NAV_ITEMS, setUiPrefs, useUiPrefs } from "../ui-prefs.js";
@@ -23,6 +23,7 @@ import { useNavDrag } from "./SidebarDrag.jsx";
 import { t, isRtl } from "../i18n.js";
 
 export const NAV_TARGETS = {
+  issues: { section: "issues", icon: CircleDot, path: "/issues" },
   telegram: { section: "telegram", icon: MessageCircle, path: "/telegram" },
   jobs: { section: "job", icon: AlarmClock, path: "/jobs" },
   incidents: { section: "ops", icon: Radar, path: "/incidents" },
@@ -50,7 +51,7 @@ export function useSections() {
   const badges = useModuleBadges(hasBadge);
   const moduleItems = moduleNavItems(moduleList).map((i) => ({ ...i, icon: MODULE_ICONS[i.icon] || MODULE_ICONS.puzzle, section: `m:${i.module}:${i.page}`, badge: badges[`${i.module}:${i.page}`] || 0 }));
   // The core sections are modules too (modules/telegram, …): one that is off here is not offered.
-  const items = orderNav([...NAV_ITEMS.filter((item) => sectionOn(moduleList, item.id)).map((item) => ({ ...item, ...NAV_TARGETS[item.id] })), ...moduleItems], flags.navOrder);
+  const items = orderNav([...NAV_ITEMS.filter((item) => !(item.id in SECTION_MODULE) || sectionOn(moduleList, SECTION_MODULE[item.id])).map((item) => ({ ...item, ...NAV_TARGETS[item.id] })), ...moduleItems], flags.navOrder);
   return {
     flags,
     items,

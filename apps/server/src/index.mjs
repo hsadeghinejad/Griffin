@@ -83,6 +83,7 @@ import { watchListTools } from "./integrations/telegram-watch-list.mjs";
 import { INBOX_PROMPT, createInbox, createInboxTools, dmMode, inboxRoutes, restrictForInbox } from "./telegram-inbox.mjs";
 import { TELEGRAM_BOT_API_CONFIG } from "./integrations/bots.mjs";
 import { PLAN_TOOL, chatPlanRoutes, chatPlanTool, offersPlan, planLine } from "./chat-plan.mjs";
+import { createIssueTracker, issueRoutes } from "./issues.mjs";
 import { chatChanges, chatFileDiff, chatTerminalRun } from "./chat-changes.mjs";
 import { OWNER_TASK_TOOL, TODO_TOOL, offersOwnerTask, openChoresLine, ownerTaskTool, todoWriteTool, watchTodos } from "./todos.mjs";
 import { inboxTool } from "./inbox.mjs";
@@ -527,6 +528,15 @@ const titleText = (prompt) => {
   return generateText(prompt).catch((error) => (quickClaude() ? haiku() : Promise.reject(error)));
 };
 const maybeTitle = createTitler({ store, timelines, generate: titleText });
+// The issues board (issues.mjs): a finished run of his own chat is read for the problems it raised or moved.
+// Same engines as the titles, with room for a longer answer.
+const issuesText = (prompt) => {
+  const haiku = () => (quickClaude() ? claudeQuick(prompt, genv("ISSUES_CLAUDE_MODEL", "haiku")) : Promise.resolve(""));
+  if (genv("DEMO") === "1") return Promise.resolve('{"issues":[]}');
+  if (!openaiOn() || !providerKey(PROVIDER_OPENAI)) return haiku();
+  return generateText(prompt, { timeoutMs: 90_000 }).catch((error) => (quickClaude() ? haiku() : Promise.reject(error)));
+};
+const issueTracker = createIssueTracker({ store, timelines, generate: issuesText });
 // Named the moment its first run starts, from the question (like Claude Code), not when the answer is done;
 // the question's event is written before the run starts (runner send). onFinished below retries a miss.
 store.bus.on("chats", (change) => {
@@ -1019,6 +1029,7 @@ const runner = createRunner({
   annotate: (chatId) => [integrationsHolder.current?.desk?.annotate(chatId), openChoresLine(store, chatId), planLine(store, chatId)].filter(Boolean).join("\n") || null,
   onFinished: (chatId) => {
     maybeTitle(chatId);
+    issueTracker.onFinished(chatId);
     tasksHolder.current?.sweep().catch(() => {});
     // Maker/checker: re-run the finished run's read-only probes outside the model; a drifted
     // claim is corrected in-chat on the next turn. verifyHolder is filled once callBrokerTool
@@ -3145,6 +3156,7 @@ const app = createApp({
     api.get("/api/mybrowser/extension.zip", (c) => c.body(zipDir(EXTENSION_DIR, "griffin-chrome/", { "config.json": JSON.stringify({ server: new URL(genv("PUBLIC_URL", "") || c.req.url).origin }) }), 200, { "content-type": "application/zip", "content-disposition": 'attachment; filename="griffin-chrome.zip"' }));
     // The pane beside a chat (web ChatPane.jsx): its plan, what its worktree changed, and a shell in that
     // folder. Only his own chats; a chat with no folder gets the sandbox, as the workbench does.
+    issueRoutes(api, { store, tracker: issueTracker });
     chatPlanRoutes(api, { store, send: (chatId, text) => runner.send(chatId, { text, from: { kind: "owner_web" }, intent: runner.isActive(chatId) ? "queue" : "send" }) });
     const ownFolder = (c) => {
       const chat = store.getChat(c.req.param("id"));

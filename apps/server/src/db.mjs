@@ -681,7 +681,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
   // writer of these keys (the Telegram desk, the runner's kept messages, todo lists, chores)
   // without each of them having to remember.
   const inboxChanged = (key) => {
-    if (/^(tgwaiting$|ownertasks$|kept:|todo:)/.test(key)) bus.emit("inbox", { key });
+    if (/^(tgwaiting$|ownertasks$|issues$|kept:|todo:)/.test(key)) bus.emit("inbox", { key });
   };
 
   const q = {
