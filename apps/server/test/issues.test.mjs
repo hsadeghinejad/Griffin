@@ -113,6 +113,25 @@ test("a bad model answer leaves the chat unread so the next run tries again", as
   assert.equal(store.getKv(`issuescan:${chat.id}`), null);
 });
 
+test("opening a chat whose read failed does not queue it again at once; an empty chat is marked read", async () => {
+  const store = freshStore();
+  let calls = 0;
+  const tracker = createIssueTracker({ store, log: {}, generate: async () => { calls += 1; return "no"; } });
+  const app = new Hono();
+  issueRoutes(app, { store, tracker });
+  const chat = store.createChat({ title: "x" });
+  turn(store, chat.id, "q", "a");
+  assert.equal((await (await app.request(`/api/chats/${chat.id}/issues`)).json()).reading, true);
+  while (tracker.pending()) await pause(5);
+  assert.equal((await (await app.request(`/api/chats/${chat.id}/issues`)).json()).reading, false);
+  assert.equal(calls, 1);
+  const empty = store.createChat({ title: "empty" });
+  await app.request(`/api/chats/${empty.id}/issues`);
+  while (tracker.pending()) await pause(5);
+  assert.equal((await (await app.request(`/api/chats/${empty.id}/issues`)).json()).reading, false);
+  assert.equal(calls, 1, "nothing to read: no model call");
+});
+
 test("backfill queues the owner's recent chats never read, once", async () => {
   const store = freshStore();
   let calls = 0;
@@ -125,4 +144,26 @@ test("backfill queues the owner's recent chats never read, once", async () => {
   while (tracker.pending()) await pause(5);
   assert.equal(calls, 1);
   assert.equal(tracker.backfill(14), 0, "already read");
+});
+
+test("opening a chat never read reads it, once", async () => {
+  const store = freshStore();
+  let calls = 0;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const tracker = createIssueTracker({ store, log: {}, generate: async () => { calls += 1; await gate; return '{"issues":[{"title":"قدیمی","status":"open"}]}'; } });
+  const app = new Hono();
+  issueRoutes(app, { store, tracker });
+  const chat = store.createChat({ title: "old" });
+  turn(store, chat.id, "q", "a");
+  const first = await (await app.request(`/api/chats/${chat.id}/issues`)).json();
+  assert.equal(first.reading, true);
+  const again = await (await app.request(`/api/chats/${chat.id}/issues`)).json();
+  assert.equal(again.reading, true, "still being read");
+  release();
+  while (tracker.pending()) await pause(5);
+  const done = await (await app.request(`/api/chats/${chat.id}/issues`)).json();
+  assert.equal(done.reading, false);
+  assert.equal(done.issues.length, 1);
+  assert.equal(calls, 1);
 });
