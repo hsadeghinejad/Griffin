@@ -184,6 +184,10 @@ export function createIssueTracker({ store, generate, timelines = null, log = co
   const timers = new Map();
   const queue = [];
   let busy = false;
+  let current = null;
+  // A read that failed (no model account, a bad answer) is not retried by opening the chat for a while.
+  const failed = new Map();
+  const FAIL_PAUSE_MS = 10 * 60_000;
 
   async function scan(chatId) {
     const chat = store.getChat(chatId);
@@ -191,7 +195,11 @@ export function createIssueTracker({ store, generate, timelines = null, log = co
     const since = store.getKv(scanKey(chatId))?.at || null;
     const { messages } = timelines ? (await timelines.get(chatId)).timeline : foldEvents(store.allEvents(chatId));
     const { text, lastAt } = chatDelta(messages, since);
-    if (!text) return { changed: [] };
+    if (!text) {
+      // Nothing said yet: marked read, so opening it does not queue it again and again.
+      if (!since) store.setKv(scanKey(chatId), { at: lastAt || new Date().toISOString() });
+      return { changed: [] };
+    }
     const board = getIssues(store);
     // The model sees this chat's issues whole, and the others still open by title, to join a problem
     // another chat already raised instead of listing it twice.
@@ -217,10 +225,14 @@ export function createIssueTracker({ store, generate, timelines = null, log = co
     try {
       while (queue.length) {
         const chatId = queue.shift();
+        current = chatId;
         try {
           await scan(chatId);
         } catch (error) {
           log.error?.(`[issues] ${chatId}: ${error.message}`);
+          failed.set(chatId, Date.now());
+        } finally {
+          current = null;
         }
       }
     } finally {
@@ -259,6 +271,9 @@ export function createIssueTracker({ store, generate, timelines = null, log = co
       if (scansChat(store.getChat(root))) enqueue(root);
     },
     pending: () => queue.length + (busy ? 1 : 0),
+    /** Waiting in the queue or being read right now. */
+    queued: (chatId) => queue.includes(chatId) || current === chatId,
+    failedLately: (chatId) => Date.now() - (failed.get(chatId) || 0) < FAIL_PAUSE_MS,
   };
 }
 
@@ -286,7 +301,11 @@ export function issueRoutes(api, { store, tracker }) {
   api.get("/api/chats/:id/issues", (c) => {
     const chat = store.getChat(c.req.param("id"));
     if (!chat) return c.json({ error: "not found" }, 404);
-    return c.json({ ...issuesView(store, { chatId: store.rootChatId(chat.id) }), pending: tracker?.pending() || 0 });
+    const root = store.rootChatId(chat.id);
+    // A chat from before the issues existed (or never read): opening its issues reads it now.
+    const reading = Boolean(tracker) && scansChat(store.getChat(root)) && !store.getKv(scanKey(root)) && !tracker.queued(root) && !tracker.failedLately(root);
+    if (reading) tracker.now(root);
+    return c.json({ ...issuesView(store, { chatId: root }), pending: tracker?.pending() || 0, reading: reading || Boolean(tracker?.queued(root)) });
   });
   api.post("/api/issues/backfill", async (c) => {
     const body = await c.req.json().catch(() => ({}));

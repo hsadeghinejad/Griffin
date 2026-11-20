@@ -16,5 +16,6 @@
   "{n} {status}": "{n} {status}",
   "دوباره باز شود": "Reopen",
   "بسته شد {when}": "Closed {when}",
-  "آخرین حرف {when}": "Last talked {when}"
+  "آخرین حرف {when}": "Last talked {when}",
+  "دارم این گفتگو را می‌خوانم…": "Reading this chat…"
 }

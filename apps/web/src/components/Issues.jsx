@@ -28,6 +28,12 @@ export function useChatIssues(chatId) {
     window.addEventListener(INBOX_EVENT, load);
     return () => { clearInterval(timer); window.removeEventListener(INBOX_EVENT, load); };
   }, [load, path]);
+  // Being read (a chat from before the issues, opened now): look again soon, not in 30 s.
+  useEffect(() => {
+    if (!data?.reading) return undefined;
+    const soon = setTimeout(load, 4000);
+    return () => clearTimeout(soon);
+  }, [data, load]);
   return [data, load];
 }
 
@@ -150,11 +156,14 @@ export function ChatIssues({ chatId, data, reload }) {
           <span key={s} className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${BADGE[s]}`}>{t("{n} {status}", { n: num(counts[s]), status: STATUS_LABEL[s]() })}</span>
         ))}
         <button type="button" disabled={busy} onClick={rescan} className="press ms-auto flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground" title={t("خواندن دوبارهٔ این گفتگو")} aria-label={t("خواندن دوبارهٔ این گفتگو")}>
-          <RefreshCw className={`size-3.5 ${busy || data?.pending ? "animate-spin" : ""}`} />
+          <RefreshCw className={`size-3.5 ${busy || data?.reading ? "animate-spin" : ""}`} />
         </button>
       </div>
-      {!data ? (
-        <div className="flex justify-center p-8"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>
+      {!data || (data.reading && !issues.length) ? (
+        <div className="flex flex-col items-center gap-2 p-8 text-sm text-muted-foreground">
+          <Loader2 className="size-5 animate-spin" />
+          {data?.reading ? t("دارم این گفتگو را می‌خوانم…") : null}
+        </div>
       ) : !issues.length ? (
         <p className="px-4 py-8 text-center text-sm leading-7 text-muted-foreground">{t("هنوز مسئله‌ای از این گفتگو ثبت نشده. بعد از هر جواب خوانده می‌شود؛ یا همین حالا «خواندن دوباره» را بزنید.")}</p>
       ) : (
