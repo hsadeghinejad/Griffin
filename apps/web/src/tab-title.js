@@ -9,6 +9,7 @@ const PAGE_TITLES = {
   telegram: t("تلگرام"),
   jobs: t("جاب‌ها"),
   incidents: t("حادثه‌ها"),
+  issues: t("مسائل"),
   peers: t("ایجنت‌های همکاران"),
   workbench: t("میز کار"),
   agents: t("ایجنت‌ها"),

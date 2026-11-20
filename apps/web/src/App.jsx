@@ -39,6 +39,7 @@ import { ChatChildrenContext } from "./components/Tool.jsx";
 import { useSideChats } from "./components/SideChat.jsx";
 import { WorkFloat, WorkPill } from "./components/WorkFloat.jsx";
 import { ChatPane, PaneButton, PlanInChat, paneViews, useChatPane, useChatPlan } from "./components/ChatPane.jsx";
+import { IssuesButton, useIssues } from "./components/Issues.jsx";
 import { planSummary } from "./chat-pane.js";
 import { BrowserPanel, useChatBrowser } from "./components/BrowserPanel.jsx";
 import { RepoChips } from "./components/RepoChips.jsx";
@@ -73,6 +74,7 @@ const PAGE_CHUNKS = {
   AgentsPage: () => import("./components/Agents.jsx"),
   JobsPage: () => import("./components/Jobs.jsx"),
   IncidentsPage: () => import("./components/Incidents.jsx"),
+  IssuesPage: () => import("./components/Issues.jsx"),
   PeersPage: () => import("./components/Peers.jsx"),
   InboxPeoplePage: () => import("./components/InboxPeople.jsx"),
   SettingsPage: () => import("./components/Settings.jsx"),
@@ -91,6 +93,7 @@ const lazyPage = (name) => {
 const AgentsPage = lazyPage("AgentsPage");
 const JobsPage = lazyPage("JobsPage");
 const IncidentsPage = lazyPage("IncidentsPage");
+const IssuesPage = lazyPage("IssuesPage");
 const PeersPage = lazyPage("PeersPage");
 const InboxPeoplePage = lazyPage("InboxPeoplePage");
 const SettingsPage = lazyPage("SettingsPage");
@@ -496,6 +499,8 @@ export default function App() {
   const [pane, paneDispatch] = useChatPane();
   const { plan: chatPlan, act: planAct } = useChatPlan(paneChat ? chatId : null, chat?.runStatus === "running");
   const planInfo = planSummary(chatPlan);
+  // This chat's issues (Issues.jsx): the header's button and the pane's «مسائل» view.
+  const [chatIssues, reloadIssues] = useIssues(paneChat && chatId ? `/api/chats/${chatId}/issues` : null);
   // The chat's work floats beside the thread (WorkFloat.jsx): small while the pane is open or he minimized it.
   const runTodos = useRunTodos(timeline);
   const todoDone = (runTodos || []).filter(todoClosed).length;
@@ -723,7 +728,7 @@ export default function App() {
               </WorkFloat>
             ) : null}
             <Suspense fallback={<PageLoading />}>
-            {page === "m" && parseModuleRoute(window.location.hash) ? <div className="scrollbar-thin h-full overflow-y-auto"><ModulePage route={parseModuleRoute(window.location.hash)} onBack={() => navigate(null)} /></div> : pageOff(moduleList, page) ? <SectionOff onBack={() => navigate(null)} /> : page === "jobs" ? <JobsPage onBack={() => navigate(null)} /> : page === "incidents" ? <IncidentsPage onBack={() => navigate(null)} /> : page === "peers" ? <PeersPage onBack={() => navigate(null)} /> : page === "inbox" ? <InboxPeoplePage peerId={peopleRoute(window.location.hash)?.peerId || null} onBack={() => navigate(null)} /> : page === "telegram" ? (telegramView && telegramPerson ? <TelegramChat key={telegramPerson} personId={telegramPerson} onMenu={() => setDrawer(true)} /> : <TelegramRedirect personId={telegramPerson} />) : page === "agents" ? <AgentsPage onBack={() => navigate(null)} /> : page === "workbench" ? <WorkbenchPage onBack={() => navigate(null)} /> : <GriffinRuntime key={chatId || "new"} chatId={chatId} timeline={timeline} settings={settings} kept={chat?.kept || []} onError={onError}>
+            {page === "m" && parseModuleRoute(window.location.hash) ? <div className="scrollbar-thin h-full overflow-y-auto"><ModulePage route={parseModuleRoute(window.location.hash)} onBack={() => navigate(null)} /></div> : pageOff(moduleList, page) ? <SectionOff onBack={() => navigate(null)} /> : page === "jobs" ? <JobsPage onBack={() => navigate(null)} /> : page === "incidents" ? <IncidentsPage onBack={() => navigate(null)} /> : page === "issues" ? <IssuesPage onBack={() => navigate(null)} /> : page === "peers" ? <PeersPage onBack={() => navigate(null)} /> : page === "inbox" ? <InboxPeoplePage peerId={peopleRoute(window.location.hash)?.peerId || null} onBack={() => navigate(null)} /> : page === "telegram" ? (telegramView && telegramPerson ? <TelegramChat key={telegramPerson} personId={telegramPerson} onMenu={() => setDrawer(true)} /> : <TelegramRedirect personId={telegramPerson} />) : page === "agents" ? <AgentsPage onBack={() => navigate(null)} /> : page === "workbench" ? <WorkbenchPage onBack={() => navigate(null)} /> : <GriffinRuntime key={chatId || "new"} chatId={chatId} timeline={timeline} settings={settings} kept={chat?.kept || []} onError={onError}>
               <ChatChildrenContext.Provider value={chat?.children || NO_CHILDREN}>
               <ChatRecord.Provider value={chat}>
               <Thread
@@ -782,6 +787,7 @@ export default function App() {
                     {isPhone ? null : headerFacts}
                     {headerCounts && chat?.limitResumeAt ? <LimitResumeChip chat={chat} className="hidden sm:flex" /> : null}
                     {chatId && hasWork && !planOnButton ? <WorkPill pill={workPill} short={workShort} /> : null}
+                    {paneChat ? <IssuesButton data={chatIssues} active={pane.open && pane.tab === "issues"} onOpen={() => paneDispatch(pane.open && pane.tab === "issues" ? { type: "close" } : { type: "tab", id: "issues" })} /> : null}
                     {paneChat ? <PaneButton pane={pane} dispatch={paneDispatch} summary={planInfo} available={paneAvailable} counts={{ plan: planInfo.active ? `${num(planInfo.done)}/${num(planInfo.total)}` : "", side: side.sides.length ? num(side.sides.length) : "" }} /> : null}
                     {chat?.parentChatId && chat.runStatus === "running" ? (
                       <button type="button" onClick={() => stopChat(chat.id)} className="press inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs text-bad hover:bg-bad/10">
@@ -856,6 +862,8 @@ export default function App() {
               act={planAct}
               onRefine={refinePlan}
               onSend={sendToChat}
+              issues={chatIssues}
+              reloadIssues={reloadIssues}
               browserExists={chatBrowser.exists}
               sideProps={{ parentId: sideParent, state: side, dispatch: sideDispatch, settings, agentLabel: agentMeta(settings.agent).label, onError, seed: sideSeed, onSeedConsumed: clearSideSeed }}
             />

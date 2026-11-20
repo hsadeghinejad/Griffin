@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Popover } from "radix-ui";
-import { Check, CheckCircle2, ChevronDown, Circle, GitCompare, Globe, Lightbulb, ListChecks, Loader2, MessagesSquare, PanelLeft, Pin, Plus, RefreshCw, SquareTerminal, X } from "lucide-react";
+import { Check, CheckCircle2, ChevronDown, Circle, CircleDot, GitCompare, Globe, Lightbulb, ListChecks, Loader2, MessagesSquare, PanelLeft, Pin, Plus, RefreshCw, SquareTerminal, X } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { emptyPane, cleanPane, diffRows, missingViews, paneReducer, planSummary, taskDone, PANE_VIEWS } from "../chat-pane.js";
 import { isRtl, num, t } from "../i18n.js";
 import { BrowserPanel } from "./BrowserPanel.jsx";
+import { ChatIssues } from "./Issues.jsx";
 import { SidePanel } from "./SideChat.jsx";
 import { Terminal } from "./Workbench.jsx";
 
@@ -15,6 +16,7 @@ import { Terminal } from "./Workbench.jsx";
 
 const VIEW = {
   plan: { label: () => t("پلن"), Icon: ListChecks },
+  issues: { label: () => t("مسائل"), Icon: CircleDot },
   changes: { label: () => t("تغییرات"), Icon: GitCompare },
   terminal: { label: () => t("ترمینال"), Icon: SquareTerminal },
   browser: { label: () => t("مرورگر"), Icon: Globe },
@@ -171,7 +173,7 @@ function ViewTab({ id, pane, dispatch, full }) {
   );
 }
 
-export function ChatPane({ chatId, pane, dispatch, available, plan, act, onSend, browserExists, sideProps, onRefine }) {
+export function ChatPane({ chatId, pane, dispatch, available, plan, act, onSend, browserExists, sideProps, onRefine, issues = null, reloadIssues = null }) {
   const [width, setWidth] = useState(() => (typeof localStorage === "undefined" ? null : read(WIDTH_KEY)) || 470);
   const drag = useRef(null);
   const [dragging, setDragging] = useState(false);
@@ -237,6 +239,7 @@ export function ChatPane({ chatId, pane, dispatch, available, plan, act, onSend,
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         {tab === "plan" ? <PlanView plan={plan} act={act} onRefine={onRefine} /> : null}
+        {tab === "issues" ? <ChatIssues chatId={chatId} data={issues} reload={reloadIssues} /> : null}
         {tab === "changes" ? <ChangesView chatId={chatId} onSend={onSend} /> : null}
         {terminalSeen ? <div className={tab === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><Terminals key={chatId} chatId={chatId} /></div> : null}
         {tab === "browser" ? <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded onClose={() => dispatch({ type: "closeTab", id: "browser" })} /> : null}

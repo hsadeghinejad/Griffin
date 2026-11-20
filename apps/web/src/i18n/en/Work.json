@@ -12,5 +12,6 @@
   "{m} دقیقه و {s} ثانیه": "{m} min {s} sec",
   "{m} دقیقه": "{m} min",
   "در حال فکر کردن…": "Thinking…",
-  "در حال اجرای یک ابزار…": "Running a tool…"
+  "در حال اجرای یک ابزار…": "Running a tool…",
+  "بررسی · {duration}": "Review · {duration}"
 }
