@@ -1,26 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chatIssueCounts, groupIssues, unresolved } from "../src/issues.js";
+import { chatIssueCounts, sortIssues, unresolved } from "../src/issues.js";
 
 const issues = [
-  { id: "i1", title: "بکاپ شبانه", summary: "فضا پر است", shown: "discussing", chats: [{ id: "c1", title: "بکاپ دیتابیس" }] },
-  { id: "i2", title: "گواهی SSL", summary: "", shown: "open", chats: [{ id: "c2", title: "دامنه" }] },
-  { id: "i3", title: "خطای ۵۰۲", summary: "پورت اشتباه", shown: "resolved", chats: [{ id: "c1", title: "بکاپ دیتابیس" }] },
+  { id: "i3", title: "خطای ۵۰۲", shown: "resolved", updatedAt: "2026-11-20T12:00:00Z" },
+  { id: "i2", title: "گواهی SSL", shown: "open", updatedAt: "2026-11-19T10:00:00Z" },
+  { id: "i1", title: "بکاپ شبانه", shown: "discussing", updatedAt: "2026-11-20T09:00:00Z" },
+  { id: "i4", title: "دیسک لاگ", shown: "open", updatedAt: "2026-11-20T08:00:00Z" },
 ];
 
-test("groups follow the page order and drop empty ones", () => {
-  assert.deepEqual(groupIssues(issues).map((g) => g.status), ["discussing", "open", "resolved"]);
-  assert.deepEqual(groupIssues(issues, { filter: "open" }).map((g) => g.issues.map((i) => i.id)), [["i2"]]);
-});
-
-test("search reads the title, the summary and the chats' titles", () => {
-  assert.deepEqual(groupIssues(issues, { query: "پورت" }).flatMap((g) => g.issues.map((i) => i.id)), ["i3"]);
-  assert.deepEqual(groupIssues(issues, { query: "بکاپ دیتابیس" }).flatMap((g) => g.issues.map((i) => i.id)), ["i1", "i3"]);
-  assert.deepEqual(groupIssues(issues, { query: "هیچ" }), []);
+test("in screen order: discussing, left, resolved; the latest first within each", () => {
+  assert.deepEqual(sortIssues(issues).map((i) => i.id), ["i1", "i4", "i2", "i3"]);
+  assert.deepEqual(sortIssues(null), []);
+  assert.equal(issues[0].id, "i3", "the input is not reordered");
 });
 
 test("a chat's counts and its button number", () => {
-  assert.deepEqual(chatIssueCounts(issues), { discussing: 1, open: 1, resolved: 1 });
-  assert.equal(unresolved(issues), 2);
+  assert.deepEqual(chatIssueCounts(issues), { discussing: 1, open: 2, resolved: 1 });
+  assert.equal(unresolved(issues), 3);
   assert.equal(unresolved(null), 0);
 });
