@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chatIssueCounts, sortIssues, unresolved } from "../src/issues.js";
+import { chatIssueCounts, continueText, sortIssues, unresolved } from "../src/issues.js";
 
 const issues = [
   { id: "i3", title: "خطای ۵۰۲", shown: "resolved", updatedAt: "2026-11-20T12:00:00Z" },
@@ -19,4 +19,12 @@ test("a chat's counts and its button number", () => {
   assert.deepEqual(chatIssueCounts(issues), { discussing: 1, open: 2, resolved: 1 });
   assert.equal(unresolved(issues), 3);
   assert.equal(unresolved(null), 0);
+});
+
+test("«ادامه» writes the issue's name and what is still in progress or left", () => {
+  assert.equal(
+    continueText({ title: " بکاپ شبانه ", done: ["اسکریپت"], doing: ["تست بازیابی"], todo: ["هشدار", " "] }),
+    "مسئلهٔ «بکاپ شبانه» را ادامه بده.\nمانده: تست بازیابی؛ هشدار",
+  );
+  assert.equal(continueText({ title: "گواهی SSL" }), "مسئلهٔ «گواهی SSL» را ادامه بده.");
 });

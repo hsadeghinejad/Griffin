@@ -4,13 +4,14 @@
 // wide screen, in a sheet from the bottom on a phone. On top a one-line-per-issue index; a click scrolls
 // to that issue's card below (what it is, done / in progress / left, what it waits on).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, CheckCircle2, Circle, CircleDot, Loader2, MessageSquare, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
+import { Check, CheckCircle2, Circle, CircleDot, Loader2, MessageSquare, Play, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, INBOX_EVENT, navigate } from "../api.js";
 import { clockLabel, exactTime } from "../elapsed.js";
 import { askConfirm } from "../dialog.jsx";
 import { isRtl, num, t } from "../i18n.js";
-import { chatIssueCounts, GROUPS, sortIssues, STATUS_LABEL, unresolved } from "../issues.js";
+import { chatIssueCounts, continueText, GROUPS, sortIssues, STATUS_LABEL, unresolved } from "../issues.js";
+import { returnToBox } from "../runtime.jsx";
 
 const DOT = { discussing: "bg-warn", open: "bg-bad", resolved: "bg-ok" };
 const BADGE = { discussing: "bg-warn/15 text-warn", open: "bg-bad/10 text-bad", resolved: "bg-ok/10 text-ok" };
@@ -39,6 +40,16 @@ export function useChatIssues(chatId) {
 
 const Dot = ({ status }) => <span className={`size-2 shrink-0 rounded-full ${DOT[status]}`} aria-hidden />;
 
+// «ادامه» (owner: an icon, not a button, so the list stays quiet): the issue's name and what is left go
+// in this chat's box, above what he was typing; he sends or edits it.
+function ResumeIcon({ onClick, className = "" }) {
+  return (
+    <button type="button" onClick={onClick} className={`press flex size-6 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-primary/10 hover:text-primary ${className}`} title={t("ادامهٔ این مسئله")} aria-label={t("ادامهٔ این مسئله")}>
+      <Play className="size-3 rtl:-scale-x-100" />
+    </button>
+  );
+}
+
 /** The chat header's button: how many of this chat's issues are not resolved yet. */
 export function IssuesButton({ data, active, onOpen }) {
   const left = unresolved(data?.issues);
@@ -61,7 +72,7 @@ function Steps({ items, mark }) {
 }
 
 /** One issue's card: what it is, its steps, what it waits on, other chats that raised it, and his own change. */
-function IssueCard({ issue, selected, onChanged, chatId, cardRef }) {
+function IssueCard({ issue, selected, onChanged, onResume, chatId, cardRef }) {
   const [busy, setBusy] = useState(false);
   const set = async (body) => {
     setBusy(true);
@@ -114,6 +125,7 @@ function IssueCard({ issue, selected, onChanged, chatId, cardRef }) {
             <Check className="size-3" /> {t("حل شد")}
           </button>
         )}
+        {issue.shown !== "resolved" ? <ResumeIcon onClick={() => onResume(issue)} className="border" /> : null}
         <button type="button" disabled={busy} onClick={remove} className="press flex size-6 items-center justify-center rounded-lg border text-muted-foreground hover:bg-muted hover:text-bad" title={t("برداشتن از فهرست")} aria-label={t("برداشتن از فهرست")}>
           <Trash2 className="size-3" />
         </button>
@@ -126,7 +138,7 @@ function IssueCard({ issue, selected, onChanged, chatId, cardRef }) {
 }
 
 /** The issues of one chat: counts, the short index, the cards. The pane and the phone's sheet both draw it. */
-export function ChatIssues({ chatId, data, reload }) {
+export function ChatIssues({ chatId, data, reload, onResumed }) {
   const [selected, setSelected] = useState(null);
   const [busy, setBusy] = useState(false);
   const cards = useRef({});
@@ -135,6 +147,12 @@ export function ChatIssues({ chatId, data, reload }) {
   const pick = (id) => {
     setSelected(id);
     cards.current[id]?.scrollIntoView({ block: "start", behavior: "smooth" });
+  };
+  const resume = (issue) => {
+    returnToBox(chatId, continueText(issue));
+    onResumed?.();
+    setTimeout(() => document.querySelector("main textarea")?.focus(), 0);
+    toast(t("در کادر پیام نوشته شد؛ بفرستید یا ویرایش کنید."));
   };
   const rescan = async () => {
     setBusy(true);
@@ -170,16 +188,19 @@ export function ChatIssues({ chatId, data, reload }) {
         <>
           <nav className="mx-3 mt-1.5 overflow-hidden rounded-xl border" aria-label={t("فهرست مسائل")}>
             {issues.map((issue) => (
-              <button key={issue.id} type="button" onClick={() => pick(issue.id)} className={`flex w-full items-center gap-2.5 border-b px-3 py-2 text-start text-[13px] last:border-b-0 hover:bg-muted/60 ${selected === issue.id ? "bg-primary/10 shadow-[inset_-3px_0_0] shadow-primary" : ""}`}>
-                <Dot status={issue.shown} />
-                <span className={`min-w-0 flex-1 truncate ${issue.shown === "resolved" ? "text-muted-foreground line-through decoration-border" : ""}`} dir="auto">{issue.title}</span>
-              </button>
+              <div key={issue.id} className={`flex items-center border-b pe-1.5 last:border-b-0 hover:bg-muted/60 ${selected === issue.id ? "bg-primary/10 shadow-[inset_-3px_0_0] shadow-primary" : ""}`}>
+                <button type="button" onClick={() => pick(issue.id)} className="flex min-w-0 flex-1 items-center gap-2.5 py-2 ps-3 text-start text-[13px]">
+                  <Dot status={issue.shown} />
+                  <span className={`min-w-0 flex-1 truncate ${issue.shown === "resolved" ? "text-muted-foreground line-through decoration-border" : ""}`} dir="auto">{issue.title}</span>
+                </button>
+                {issue.shown !== "resolved" ? <ResumeIcon onClick={() => resume(issue)} /> : null}
+              </div>
             ))}
           </nav>
           <div className="mx-4 mb-1.5 mt-3 text-[11px] font-semibold text-muted-foreground">{t("جزئیات")}</div>
           <div className="space-y-2.5 px-3">
             {issues.map((issue) => (
-              <IssueCard key={issue.id} issue={issue} chatId={chatId} selected={selected === issue.id} onChanged={reload} cardRef={(el) => { cards.current[issue.id] = el; }} />
+              <IssueCard key={issue.id} issue={issue} chatId={chatId} selected={selected === issue.id} onChanged={reload} onResume={resume} cardRef={(el) => { cards.current[issue.id] = el; }} />
             ))}
           </div>
         </>
@@ -215,7 +236,7 @@ export function IssuesSheet({ chatId, data, reload, onClose }) {
             </button>
           </div>
         </div>
-        <ChatIssues chatId={chatId} data={data} reload={reload} />
+        <ChatIssues chatId={chatId} data={data} reload={reload} onResumed={onClose} />
       </div>
     </div>
   );

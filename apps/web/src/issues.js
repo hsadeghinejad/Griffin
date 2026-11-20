@@ -25,3 +25,10 @@ export function chatIssueCounts(issues) {
 
 /** The number on a chat's issues button: what is not resolved yet. */
 export const unresolved = (issues) => (issues || []).filter((i) => i.shown !== "resolved").length;
+
+/** What «ادامه» puts in the chat box for one issue: its name and what is still in progress or left, for him to send or edit. */
+export function continueText(issue) {
+  const left = [...(issue?.doing || []), ...(issue?.todo || [])].map((s) => String(s).trim()).filter(Boolean);
+  const head = t("مسئلهٔ «{title}» را ادامه بده.", { title: String(issue?.title || "").trim() });
+  return left.length ? `${head}\n${t("مانده: {steps}", { steps: left.join(t("؛ ")) })}` : head;
+}
