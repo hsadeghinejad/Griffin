@@ -300,12 +300,26 @@ const badgeVisibility = (tabId, visible) =>
   cdp(tabId, "Runtime.evaluate", { expression: `(()=>{const b=document.getElementById(${JSON.stringify(BADGE_ID)});if(b)b.style.visibility=${visible ? "''" : "'hidden'"}})()` }).catch(() => {});
 
 // Griffin's own window (owner 2026-10-31: «یه مرورگر جدید باز کنی و کلا توی اون کار کنی»): every tab it
-// opens goes there, so its work never mixes with the owner's own tabs. Its id survives a service-worker
-// restart (storage.session); closed by the owner, the next open makes a new one.
+// opens goes there, so its work never mixes with the owner's own tabs. Its id is kept in storage.session,
+// which Chrome wipes on a browser restart or an extension reload while the window itself comes back with
+// its «گریفین» group: a window that still holds that group is taken back instead of opening another one
+// (owner 2026-11-22: every «open» made a new group). Closed by the owner, the next open makes a new one.
 async function griffinWindow({ create = true } = {}) {
   const { griffinWindowId } = await chrome.storage.session.get("griffinWindowId");
   if (griffinWindowId != null) {
     try { return await chrome.windows.get(griffinWindowId, { populate: true }); } catch {}
+  }
+  // Only a window that is all Griffin's: a «گریفین» group also sits in the owner's own window when a tab
+  // was opened there (ownWindow:false), and that window is never taken over.
+  const groups = await chrome.tabGroups.query({ title: GROUP_TITLE }).catch(() => []);
+  let back = null;
+  for (const g of groups) {
+    const w = await chrome.windows.get(g.windowId, { populate: true }).catch(() => null);
+    if (w?.type === "normal" && w.tabs.length && w.tabs.every((t) => t.groupId === g.id || /^(about:blank|chrome:\/\/newtab\/?)$/.test(t.url || t.pendingUrl || ""))) { back = w; break; }
+  }
+  if (back) {
+    await chrome.storage.session.set({ griffinWindowId: back.id });
+    return back;
   }
   if (!create) return null;
   const win = await chrome.windows.create({ url: "about:blank", type: "normal", focused: true, state: "normal" });
@@ -317,13 +331,33 @@ chrome.windows.onRemoved.addListener(async (id) => {
   if (id === griffinWindowId) await chrome.storage.session.remove("griffinWindowId");
 });
 
+// Commands from the server run side by side (an agent opens several tabs in one round): finding or making
+// the window and the group is done one at a time, or two opens each make their own.
+let windowLock = Promise.resolve();
+function oneAtATime(fn) {
+  const run = windowLock.then(fn, fn);
+  windowLock = run.catch(() => {});
+  return run;
+}
+
 async function addToGroup(tabId) {
   const tab = await chrome.tabs.get(tabId);
-  const [group] = await chrome.tabGroups.query({ title: GROUP_TITLE, windowId: tab.windowId });
-  if (group) await chrome.tabs.group({ groupId: group.id, tabIds: [tabId] });
-  else {
-    const groupId = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId: tab.windowId } });
-    await chrome.tabGroups.update(groupId, { title: GROUP_TITLE, color: "orange" });
+  const groups = await chrome.tabGroups.query({ windowId: tab.windowId });
+  const group = groups.find((g) => g.title === GROUP_TITLE);
+  if (group) {
+    if (tab.groupId !== group.id) await chrome.tabs.group({ groupId: group.id, tabIds: [tabId] });
+    return;
+  }
+  const groupId = tab.groupId >= 0 && groups.some((g) => g.id === tab.groupId && !g.title)
+    ? tab.groupId // an earlier try made it but could not name it
+    : await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId: tab.windowId } });
+  // Chrome refuses edits while the owner drags a tab: try again for a moment rather than leave an
+  // unnamed group the next open would not find.
+  for (let i = 0; ; i += 1) {
+    try { await chrome.tabGroups.update(groupId, { title: GROUP_TITLE, color: "orange" }); return; } catch (e) {
+      if (i >= 10) throw e;
+      await sleep(200);
+    }
   }
 }
 
@@ -645,14 +679,18 @@ async function handle(cmd, a) {
       tab = target ? await chrome.tabs.create({ url: "about:blank", active: a.active !== false, windowId: target.id }) : (await chrome.windows.create({ url: "about:blank" })).tabs[0];
     }
     else {
-      const win = await griffinWindow();
-      // A fresh window's own blank tab is used instead of leaving it empty beside the new one.
-      const blank = win.tabs.length === 1 && /^(about:blank|chrome:\/\/newtab\/?)$/.test(win.tabs[0].url || win.tabs[0].pendingUrl || "") ? win.tabs[0] : null;
-      tab = blank || await chrome.tabs.create({ url: "about:blank", active: a.active !== false, windowId: win.id });
-      if (blank && /^chrome:/.test(blank.url || blank.pendingUrl || "")) await chrome.tabs.update(blank.id, { url: "about:blank" });
+      tab = await oneAtATime(async () => {
+        const win = await griffinWindow();
+        // A fresh window's own blank tab is used instead of leaving it empty beside the new one.
+        const blank = win.tabs.length === 1 && /^(about:blank|chrome:\/\/newtab\/?)$/.test(win.tabs[0].url || win.tabs[0].pendingUrl || "") ? win.tabs[0] : null;
+        const made = blank || await chrome.tabs.create({ url: "about:blank", active: a.active !== false, windowId: win.id });
+        if (blank && /^chrome:/.test(blank.url || blank.pendingUrl || "")) await chrome.tabs.update(blank.id, { url: "about:blank" });
+        if (a.group !== false) await addToGroup(made.id).catch(() => {});
+        return made;
+      });
     }
+    if (a.group !== false && (a.windowId || a.ownWindow === false)) await oneAtATime(() => addToGroup(tab.id)).catch(() => {});
     currentTab = tab.id;
-    if (a.group !== false) await addToGroup(tab.id).catch(() => {});
     let status = null;
     let error;
     try {
@@ -670,11 +708,16 @@ async function handle(cmd, a) {
     return { status, ...(error ? { error } : {}), ...(await pageState(tab.id, { since, maxChars: a.maxChars })) };
   }
   if (cmd === "tabs.window") {
-    const win = await griffinWindow();
     const ids = (a.tabIds || (a.tabId != null ? [a.tabId] : [])).map(Number);
+    const win = await oneAtATime(async () => {
+      const w = await griffinWindow();
+      if (ids.length) {
+        await chrome.tabs.move(ids, { windowId: w.id, index: -1 });
+        for (const id of ids) await addToGroup(id).catch(() => {});
+      }
+      return w;
+    });
     if (ids.length) {
-      await chrome.tabs.move(ids, { windowId: win.id, index: -1 });
-      for (const id of ids) await addToGroup(id).catch(() => {});
       const blank = win.tabs.find((t) => t.url === "about:blank" && !ids.includes(t.id));
       if (blank && win.tabs.length === 1) await chrome.tabs.remove(blank.id).catch(() => {});
       await chrome.tabs.update(ids[ids.length - 1], { active: true });
