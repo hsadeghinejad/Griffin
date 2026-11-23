@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Popover } from "radix-ui";
 import { api } from "../api.js";
-import { loadLevel } from "../host-health.js";
+import { hostAfterFailure, loadLevel } from "../host-health.js";
 import { isRtl, num, t } from "../i18n.js";
 
 // The server's live resources (GET /api/host) behind the sidebar's alert line (HostNotice), and the
@@ -36,10 +36,26 @@ function uptime(seconds) {
   return parts.join(t(" و "));
 }
 
-// Polls while the tab is visible; faster while the details are open.
+// Polls while the tab is visible; faster while the details are open. A failed read keeps the last
+// reading; only HOST_DOWN_AFTER failures in a row say the resources cannot be read (host-health.js).
 export function useHost(open, slow = 10_000) {
   const [host, setHost] = useState(null);
-  const load = useCallback(() => api("/api/host").then(setHost, () => setHost({ available: false })), []);
+  const failures = useRef(0);
+  const load = useCallback(
+    () =>
+      api("/api/host").then(
+        (next) => {
+          failures.current = 0;
+          setHost(next);
+        },
+        () => {
+          failures.current += 1;
+          const count = failures.current;
+          setHost((previous) => hostAfterFailure(previous, count));
+        },
+      ),
+    [],
+  );
   useEffect(() => {
     load();
     const timer = setInterval(() => document.visibilityState !== "hidden" && load(), open ? 5_000 : slow);
