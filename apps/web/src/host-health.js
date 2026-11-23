@@ -11,6 +11,17 @@ export function loadLevel(percent) {
   return p >= 85 ? "danger" : p >= 60 ? "warn" : "ok";
 }
 
+// One unanswered read is a blip (the browser's network, a reconnect, a busy moment on the server):
+// «منابع سرور خوانده نمی‌شود» is said only after this many failed reads in a row (2026-11-23: one
+// failed poll during a deploy build put the warning up while the server answered every health check).
+export const HOST_DOWN_AFTER = 3;
+
+/** What the sidebar shows after a failed read: the last reading until the reads have failed
+ *  HOST_DOWN_AFTER times in a row (failures counts this one), then { available: false }. */
+export function hostAfterFailure(previous, failures) {
+  return failures >= HOST_DOWN_AFTER ? { available: false } : previous;
+}
+
 // CPU jumps for a moment (a build, a test run): it is said only after this many readings in a row.
 export const CPU_SUSTAIN = 3;
 const fa = (n) => Math.round(Number(n) || 0).toLocaleString("fa-IR");
