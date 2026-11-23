@@ -467,7 +467,8 @@ export async function ensureChatWorktree({
     // Nobody waits for a creation past its deadline: do not start the add.
     if (controller.signal.aborted) throw new Error("git worktree add not started: the creation deadline passed");
     let args;
-    if (await branchExists(repoDir, branch, execFn, gitTimeoutMs)) args = ["worktree", "add", slot.dir, branch];
+    const reused = await branchExists(repoDir, branch, execFn, gitTimeoutMs);
+    if (reused) args = ["worktree", "add", slot.dir, branch];
     else if (from) args = ["worktree", "add", slot.dir, from, "-b", branch];
     else {
       // Griffin: a clone without origin (or never fetched) starts from its local default branch.
@@ -478,6 +479,13 @@ export async function ensureChatWorktree({
     // No timeout and no abort: a killed add leaves a locked, half-made worktree.
     await gitRetryingLock(args, repoDir, execFn, 0, lockRetryDelayMs);
     await linkIgnoredFiles({ repoDir, wtDir: slot.dir, extra: linkIgnored, execFn, gitTimeoutMs, onNote: (note) => onNote?.(`chat ${chatId}: ${note}`) });
+    // Back on a branch whose tree was given back on archive: its saved work is uncommitted again.
+    if (reused) {
+      await restoreArchivedWork({ dir: slot.dir, execFn, gitTimeoutMs }).then(
+        (undone) => undone && onNote?.(`chat ${chatId}: the work saved when the chat was archived is back as uncommitted changes`),
+        (error) => onNote?.(`chat ${chatId}: could not bring back the work saved on archive (${String(error?.message || error).split(/\r?\n/)[0]}) - it is the last commit on ${branch}`),
+      );
+    }
     return settle(slot.dir);
   }
   creating.set(dir, work);
@@ -686,8 +694,9 @@ export async function worktreeIsDisposable(opts) {
   return (await isWorktreeClean(opts)) && !(await hasUnpushedCommits(opts));
 }
 
-// Archiving/deleting a chat: remove its worktree, but only when nothing would be lost by doing
-// so. Otherwise leave it in place and say why, so the caller can note it on the chat.
+// Archiving/deleting a chat: remove its worktree without losing anything — unsaved work is first
+// committed on the chat's local branch (cleanupWorktreeSlot). A tree whose work git cannot hold is
+// left in place with the reason, so the caller can note it on the chat. `saved` lists the commits made.
 // Every tree the chat has used (base and -2) is evaluated on its own under the same rule; each
 // comes back as { dir, branch, action: "removed" | "kept", reason }. A tree whose folder and
 // branch are both absent was never used and is not listed. `reason` sums up what was kept and why.
@@ -717,13 +726,20 @@ export async function cleanupChatWorktree(opts) {
   const kept = trees.filter((t) => t.action !== "removed");
   return {
     removed: trees.length > 0 && kept.length === 0,
+    saved: trees.filter((t) => t.saved).map((t) => ({ branch: t.branch, commit: t.saved })),
     reason: kept.length ? kept.map((t) => `${t.dir} kept: ${t.reason}`).join("; ") : null,
     trees,
   };
 }
 
-// One tree of a chat: removed (with its branch when it has no commits of its own) only when
-// nothing would be lost; otherwise kept with the reason. null when the chat never used it.
+// One tree of a chat: its folder is given back without losing anything. Uncommitted work is first
+// committed on the chat's own LOCAL branch (saveWorkOnBranch, never pushed); the branch stays in the
+// repo with every commit of its own, so the folder itself holds nothing the repo does not. A chat
+// that comes back gets its tree re-added on that branch with the saved work uncommitted again
+// (restoreArchivedWork). Kept, with the reason, only when git cannot hold the work: ignored files
+// that are not build output (.env, a local database), uncommitted work off the chat's own branch,
+// a merge/rebase in progress, untracked files too big for git, commits no branch holds.
+// `saved` is the short id of the commit that holds the work. null when the chat never used the tree.
 export async function cleanupWorktreeSlot({ reposRoot, repo, chatId, slot, execFn = defaultExecFn, existsSync = fs.existsSync, gitTimeoutMs = GIT_TIMEOUT_MS, log = console }) {
   const repoDir = path.join(reposRoot, repo);
   const { dir, branch } = slot;
@@ -731,21 +747,129 @@ export async function cleanupWorktreeSlot({ reposRoot, repo, chatId, slot, execF
   const present = existsSync(path.join(dir, ".git"));
   try {
     if (!present && !(await branchExists(repoDir, branch, execFn, gitTimeoutMs))) return null;
-    if (!(await isWorktreeClean({ reposRoot, chatId, dir, execFn, existsSync, gitTimeoutMs }))) {
-      out.reason = "uncommitted, untracked or ignored files in the tree";
-      return out;
+    if (present) {
+      // A locked tree (the owner's `git worktree lock`, or a killed `worktree add`) is never
+      // committed in or removed: git itself refuses the removal, and its "changes" may be a half-made checkout.
+      const locked = readLock(await adminDirOf(dir, execFn, gitTimeoutMs));
+      if (locked !== null) {
+        out.reason = `the tree is locked${locked ? ` (${locked})` : ""}`;
+        return out;
+      }
+      const save = await saveWorkOnBranch({ reposRoot, repo, dir, branch, execFn, gitTimeoutMs });
+      if (save.blocked) {
+        out.reason = save.blocked;
+        return out;
+      }
+      if (save.commit) out.saved = save.commit;
+      if (!(await isWorktreeClean({ reposRoot, chatId, dir, execFn, existsSync, gitTimeoutMs }))) {
+        out.reason = "uncommitted, untracked or ignored files in the tree";
+        return out;
+      }
+      // A detached HEAD's own commits live in no branch: removing the tree would orphan them.
+      if (await git(["rev-list", "-1", "HEAD", "--not", "--branches", "--remotes"], dir, execFn, gitTimeoutMs)) {
+        out.reason = "commits on a detached HEAD that no branch holds";
+        return out;
+      }
     }
-    if (await hasUnpushedCommits({ reposRoot, repo, chatId, branch, execFn, gitTimeoutMs })) {
-      out.reason = `unpushed commits on ${branch}`;
-      return out;
-    }
+    const unpushed = await hasUnpushedCommits({ reposRoot, repo, chatId, branch, execFn, gitTimeoutMs });
     await removeChatWorktree({ reposRoot, repo, chatId, dir, branch, execFn, existsSync, gitTimeoutMs, log });
     out.action = "removed";
-    out.reason = present ? "clean, nothing unpushed" : "folder already gone; stale record dropped";
+    if (!present) out.reason = "folder already gone; stale record dropped";
+    else if (out.saved) out.reason = `unsaved work committed on the local branch ${branch} (${out.saved}); folder removed`;
+    else out.reason = unpushed ? `clean; local commits kept on the branch ${branch}` : "clean, nothing unpushed";
   } catch (error) {
     out.reason = `could not check (${String(error?.message || error).split(/\r?\n/)[0]})`;
   }
   return out;
+}
+
+// The trailer that marks the commit saveWorkOnBranch makes, so a chat coming back can tell its
+// saved work from a commit of its own.
+export const ARCHIVE_WIP_TRAILER = "Archive-WIP";
+// Untracked files above this would move into .git instead of freeing the disk: the tree is kept.
+const WIP_MAX_BYTES = 25 * 1024 * 1024;
+
+// `git status -z` entries: [{ code, rel }]. A rename/copy carries its old path as a second entry.
+function statusEntries(out) {
+  const parts = String(out).split("\0");
+  const entries = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const raw = parts[i];
+    if (!raw) continue;
+    const code = raw.slice(0, 2);
+    entries.push({ code, rel: raw.slice(3) });
+    if (code[0] === "R" || code[0] === "C") i += 1;
+  }
+  return entries;
+}
+
+// The reason in a tree's `locked` file ("" for a bare lock), null when it is not locked.
+function readLock(adminDir) {
+  try {
+    return fs.readFileSync(path.join(adminDir, "locked"), "utf8").trim();
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+async function adminDirOf(dir, execFn, gitTimeoutMs) {
+  return git(["rev-parse", "--absolute-git-dir"], dir, execFn, gitTimeoutMs);
+}
+
+const IN_PROGRESS = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG"];
+const operationInProgress = (adminDir) => IN_PROGRESS.find((name) => fs.existsSync(path.join(adminDir, name))) || null;
+
+// Commits whatever a chat's tree holds that git can keep (tracked changes, untracked files) on the
+// chat's own branch, locally — never pushed, so nothing half-done or secret reaches the remote and
+// no CI runs. Ignored files are never added (.gitignore holds), and generated folders are not work.
+// { commit } when a commit was made, {} when there was nothing to save, { blocked: reason } when
+// the work cannot be kept in git and the tree must stay.
+export async function saveWorkOnBranch({ reposRoot, repo, dir, branch, execFn = defaultExecFn, gitTimeoutMs = GIT_TIMEOUT_MS, now = () => new Date() }) {
+  // Untrimmed: the first entry's status code may start with a space (" M a.txt").
+  const args = ["status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all"];
+  const status = String(await withTimeout(execFn("git", args, { cwd: dir, encoding: "utf8", timeout: gitTimeoutMs }), gitTimeoutMs, "git status"));
+  const ignored = [];
+  let work = 0;
+  let untrackedBytes = 0;
+  for (const { code, rel } of statusEntries(status)) {
+    if (code === "!!") {
+      if (!isDisposableIgnored(rel) && !isCarriedLink(dir, rel, reposRoot)) ignored.push(rel);
+      continue;
+    }
+    work += 1;
+    if (code === "??") untrackedBytes += fs.lstatSync(path.join(dir, rel), { throwIfNoEntry: false })?.size || 0;
+  }
+  if (ignored.length) return { blocked: `ignored files git cannot keep: ${ignored.slice(0, 3).join(", ")}${ignored.length > 3 ? ` and ${ignored.length - 3} more` : ""}` };
+  if (!work) return {};
+  const head = await headBranch(dir, execFn, gitTimeoutMs);
+  if (head !== branch) return { blocked: head ? `uncommitted work on ${head}, not the chat's own branch` : "uncommitted work on a detached HEAD" };
+  const busy = operationInProgress(await adminDirOf(dir, execFn, gitTimeoutMs));
+  if (busy) return { blocked: `a git operation is in progress (${busy})` };
+  if (untrackedBytes > WIP_MAX_BYTES) return { blocked: `untracked files too big to keep in git (${Math.round(untrackedBytes / 1048576)} MB)` };
+  const repoDir = path.join(reposRoot, repo);
+  return withRepoLock(repoDir, async () => {
+    await git(["add", "-A"], dir, execFn, gitTimeoutMs);
+    const identity = [];
+    const email = await git(["config", "user.email"], dir, execFn, gitTimeoutMs).catch(() => "");
+    if (!email) identity.push("-c", `user.name=${gitPrefix()}`, "-c", `user.email=${gitPrefix()}@localhost`);
+    const message = `wip: unsaved work kept when the chat was archived\n\n${ARCHIVE_WIP_TRAILER}: ${now().toISOString()}`;
+    await git([...identity, "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", message], dir, execFn, gitTimeoutMs);
+    return { commit: await git(["rev-parse", "--short", "HEAD"], dir, execFn, gitTimeoutMs) };
+  });
+}
+
+// A chat whose tree was given back on archive comes back: the work saveWorkOnBranch committed is
+// uncommitted again, as the chat left it. Only that commit (its trailer, on no remote, one parent)
+// is undone; the files are untouched (`reset --mixed`). True when it undid one.
+export async function restoreArchivedWork({ dir, execFn = defaultExecFn, gitTimeoutMs = GIT_TIMEOUT_MS }) {
+  const body = await git(["log", "-1", "--format=%B"], dir, execFn, gitTimeoutMs);
+  if (!new RegExp(`^${ARCHIVE_WIP_TRAILER}: `, "m").test(body)) return false;
+  if (!(await git(["rev-list", "-1", "HEAD", "--not", "--remotes"], dir, execFn, gitTimeoutMs))) return false;
+  const parents = (await git(["rev-list", "--parents", "-n", "1", "HEAD"], dir, execFn, gitTimeoutMs)).split(" ").length - 1;
+  if (parents !== 1) return false;
+  await git(["reset", "-q", "HEAD~1"], dir, execFn, gitTimeoutMs);
+  return true;
 }
 
 // Removes the worktree (and its branch, once it is no longer checked out anywhere). Caller must
@@ -868,6 +992,160 @@ export async function sweepChatWorktrees({
       }
     } catch (error) {
       result.reason = `error: ${error.message}`;
+    }
+  }
+  return results;
+}
+
+// A process (an agent's shell, a dev server) whose working folder is inside dir. Linux /proc only;
+// elsewhere nothing is known and the answer is false.
+export function processInside(dir, { procRoot = "/proc" } = {}) {
+  let pids = [];
+  try {
+    pids = fs.readdirSync(procRoot).filter((name) => /^\d+$/.test(name));
+  } catch {
+    return false;
+  }
+  const inside = path.resolve(dir);
+  return pids.some((pid) => {
+    try {
+      const cwd = fs.readlinkSync(path.join(procRoot, pid, "cwd"));
+      return cwd === inside || cwd.startsWith(inside + path.sep);
+    } catch {
+      return false;
+    }
+  });
+}
+
+// True when anything in the tree (generated folders and .git aside) or its HEAD changed after
+// `since`. A tree too big to walk counts as changed: it is kept rather than judged blind.
+async function changedSince(dir, adminDir, since, { maxEntries = 200_000 } = {}) {
+  for (const file of [path.join(adminDir, "HEAD"), path.join(adminDir, "logs", "HEAD")]) {
+    const st = fs.statSync(file, { throwIfNoEntry: false });
+    if (st && st.mtimeMs > since) return true;
+  }
+  let seen = 0;
+  const stack = [dir];
+  while (stack.length) {
+    const folder = stack.pop();
+    let entries;
+    try {
+      entries = await fs.promises.readdir(folder, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if ((seen += 1) > maxEntries) return true;
+      if (entry.name === ".git" || (entry.isDirectory() && DISPOSABLE_DIRS.includes(entry.name))) continue;
+      const full = path.join(folder, entry.name);
+      const st = await fs.promises.lstat(full).catch(() => null);
+      if (st && st.mtimeMs > since) return true;
+      if (entry.isDirectory()) stack.push(full);
+    }
+  }
+  return false;
+}
+
+// A chat's own tree, base or -2 or set aside in another repo: <prefix>-<id8>[-2][-in-<repo>].
+const CHAT_TREE_NAME = /-([A-Za-z0-9]{8})(?:-2)?(?:-in-[^/]+)?$/;
+const CHAT_BRANCH = /^([a-z0-9][a-z0-9-]*)\/([A-Za-z0-9]{8})(-2)?$/;
+function looksLikeChatTree(name, head, chatIds) {
+  const m = CHAT_TREE_NAME.exec(name);
+  if (m && chatIds.has(m[1])) return true;
+  const b = head && CHAT_BRANCH.exec(head);
+  return Boolean(b && (name === `${b[1]}-${b[2]}${b[3] || ""}` || name.startsWith(`${b[1]}-${b[2]}${b[3] || ""}-in-`)));
+}
+
+// Daily sweep of the trees under <reposRoot>/_wt that belong to no chat — the ones agents and jobs
+// make themselves with `git worktree add` (sp-live-x, remedy-y). They are never archived, so
+// nothing ever gave their folder back (2026-11-23: 20 of them, 1.4 GB). One is removed only when
+// it is clearly abandoned AND removing it loses nothing:
+//  - a linked worktree (a clone of its own is never touched) of a clone directly under reposRoot,
+//  - not a chat's tree (the chat sweep and the archive own those), not named by a chat or a
+//    scheduled job (isReferenced), not `git worktree lock`ed, no process working inside it,
+//  - nothing in it or its HEAD changed for idleMs,
+//  - clean under isWorktreeClean (an ignored .env or data/ keeps it) and no commit no remote has.
+// Removed with `git worktree remove` (never --force); its branch is kept. One entry per folder.
+export async function sweepIdleTrees({
+  reposRoot,
+  idleMs,
+  chatIds = new Set(),
+  isReferenced = () => false,
+  isBusy = processInside,
+  now = Date.now(),
+  execFn = defaultExecFn,
+  gitTimeoutMs = GIT_TIMEOUT_MS,
+  readdirSync = fs.readdirSync,
+} = {}) {
+  const results = [];
+  if (!(idleMs > 0)) return results;
+  let entries;
+  try {
+    entries = readdirSync(path.join(reposRoot, "_wt"), { withFileTypes: true });
+  } catch {
+    return results;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(reposRoot, "_wt", entry.name);
+    const result = { dir, action: "kept", reason: null };
+    results.push(result);
+    try {
+      const dotGit = fs.lstatSync(path.join(dir, ".git"), { throwIfNoEntry: false });
+      if (!dotGit) {
+        result.reason = "not a git tree";
+        continue;
+      }
+      if (!dotGit.isFile()) {
+        result.reason = "a clone of its own, not a worktree";
+        continue;
+      }
+      const head = await headBranch(dir, execFn, gitTimeoutMs);
+      if (looksLikeChatTree(entry.name, head, chatIds)) {
+        result.reason = "a chat's tree";
+        continue;
+      }
+      if (isReferenced(dir)) {
+        result.reason = "named by a chat or a scheduled job";
+        continue;
+      }
+      const adminDir = await adminDirOf(dir, execFn, gitTimeoutMs);
+      if (fs.existsSync(path.join(adminDir, "locked"))) {
+        result.reason = "locked";
+        continue;
+      }
+      const common = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], dir, execFn, gitTimeoutMs);
+      const repoDir = path.dirname(path.resolve(dir, common));
+      if (!samePath(path.dirname(repoDir), reposRoot) || path.basename(repoDir) === "_wt") {
+        result.reason = "repo is not a clone under reposRoot";
+        continue;
+      }
+      if (await changedSince(dir, adminDir, now - idleMs)) {
+        result.reason = "changed recently";
+        continue;
+      }
+      if (isBusy(dir)) {
+        result.reason = "a process works in it";
+        continue;
+      }
+      const busy = operationInProgress(adminDir);
+      if (busy) {
+        result.reason = `a git operation is in progress (${busy})`;
+        continue;
+      }
+      if (!(await isWorktreeClean({ reposRoot, dir, execFn, gitTimeoutMs }))) {
+        result.reason = "uncommitted, untracked or ignored files in the tree";
+        continue;
+      }
+      if (await git(["rev-list", "-1", "HEAD", "--not", "--remotes"], dir, execFn, gitTimeoutMs)) {
+        result.reason = "commits no remote has";
+        continue;
+      }
+      await withRepoLock(repoDir, () => git(["worktree", "remove", dir], repoDir, execFn, gitTimeoutMs));
+      result.action = "removed";
+      result.reason = "idle, clean and pushed";
+    } catch (error) {
+      result.reason = `error: ${String(error?.message || error).split(/\r?\n/)[0]}`;
     }
   }
   return results;

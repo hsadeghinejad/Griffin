@@ -79,7 +79,7 @@ test("A1: when the -2 tree is unusable too, the start fails visibly naming both 
   }
 });
 
-test("A2: archiving a chat on -2 with an unpushed commit evaluates both trees; -2 is kept with a note, nothing is orphaned", async () => {
+test("A2: archiving a chat on -2 with an unpushed commit evaluates both trees; -2 gives its folder back, its commit stays on its branch", async () => {
   const { root, reposRoot, repoDir } = setupRepo();
   try {
     const c = chat(reposRoot, "arch0002");
@@ -87,23 +87,44 @@ test("A2: archiving a chat on -2 with an unpushed commit evaluates both trees; -
     breakTree(repoDir, first);
     const second = await c.ensure();
     commitIn(second, "mine.txt");
+    const mine = git(["rev-parse", "HEAD"], second);
     const out = await cleanupChatWorktree({ reposRoot, repo: "myrepo", chatId: "arch0002", currentDir: c.db.current, log: { warn: () => {} } });
-    assert.equal(out.removed, false);
+    assert.equal(out.removed, false, "the broken base tree is left as is");
     const byDir = Object.fromEntries(out.trees.map((t) => [t.dir, t]));
     assert.deepEqual(Object.keys(byDir).sort(), [first, second].sort(), "both trees evaluated");
-    assert.equal(byDir[second].action, "kept");
-    assert.match(byDir[second].reason, /unpushed/);
-    assert.ok(byDir[first].reason, "the base tree's outcome is stated");
-    assert.ok(fs.existsSync(path.join(second, "mine.txt")), "the -2 work is still there");
-    assert.match(git(["branch", "--list", "griffin/arch0002-2"], repoDir), /arch0002-2/, "its branch is kept");
-    assert.ok(out.reason.includes(second), `the summary names the kept tree: ${out.reason}`);
+    assert.equal(byDir[second].action, "removed");
+    assert.match(byDir[second].reason, /local commits kept/);
+    assert.equal(byDir[first].action, "kept");
+    assert.match(byDir[first].reason, /locked/, "a half-made (locked) tree is never committed in");
+    assert.ok(fs.existsSync(first));
+    assert.equal(fs.existsSync(second), false);
+    assert.equal(git(["rev-parse", "griffin/arch0002-2"], repoDir), mine, "its branch keeps the commit");
+    assert.ok(out.reason.includes(first), `the summary names the kept tree: ${out.reason}`);
 
-    // The startup sweep sees the -2 tree too, under the same rules.
+    // Back in the chat: the -2 tree is re-added on its branch, the commit is there.
+    const back = await c.ensure();
+    assert.equal(back, second);
+    assert.ok(fs.existsSync(path.join(second, "mine.txt")));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("A2: the startup sweep sees the -2 tree too: an unpushed commit stays on its branch, the folder goes", async () => {
+  const { root, reposRoot, repoDir } = setupRepo();
+  try {
+    const c = chat(reposRoot, "swpc0002");
+    const first = await c.ensure();
+    breakTree(repoDir, first);
+    const second = await c.ensure();
+    commitIn(second, "mine.txt");
+    const mine = git(["rev-parse", "HEAD"], second);
     const swept = await sweepChatWorktrees({ reposRoot, chatState: () => "archived" });
     const s2 = swept.find((r) => r.dir === second);
     assert.ok(s2, "the sweep matches griffin-<id8>-2");
-    assert.equal(s2.action, "kept");
-    assert.match(s2.reason, /unpushed/);
+    assert.equal(s2.action, "removed", JSON.stringify(s2));
+    assert.equal(git(["rev-parse", "griffin/swpc0002-2"], repoDir), mine);
+    assert.equal(swept.find((r) => r.dir === first)?.action, "kept");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

@@ -32,7 +32,7 @@ function setupRepo() {
 
 const branches = (repoDir) => git(["branch", "--format=%(refname:short)"], repoDir).split("\n").filter(Boolean);
 
-test("startup sweep: archived/deleted + clean + no own commits are removed with their branch; the rest are kept", async () => {
+test("startup sweep: archived/deleted trees give their folder back (unsaved work and own commits stay on the branch); live and owner trees are kept", async () => {
   const { root, reposRoot, repoDir } = setupRepo();
   try {
     const ids = {
@@ -73,12 +73,15 @@ test("startup sweep: archived/deleted + clean + no own commits are removed with 
     assert.equal(fs.existsSync(worktreeDir(reposRoot, ids.archivedClean)), false);
     assert.equal(fs.existsSync(worktreeDir(reposRoot, ids.deletedClean)), false);
 
-    assert.equal(byId[ids.archivedDirty].action, "kept");
-    assert.equal(byId[ids.deletedOwnCommit].action, "kept");
+    assert.equal(byId[ids.archivedDirty].action, "removed", JSON.stringify(byId[ids.archivedDirty]));
+    assert.equal(byId[ids.deletedOwnCommit].action, "removed", JSON.stringify(byId[ids.deletedOwnCommit]));
+    assert.equal(git(["show", `griffin/${ids.archivedDirty}:wip.txt`], repoDir), "wip", "the unsaved file is committed on the branch");
+    assert.equal(git(["show", `griffin/${ids.deletedOwnCommit}:b.txt`], repoDir), "local only", "the own commit stays on the branch");
     assert.equal(byId[ids.live].action, "kept");
     assert.equal(byId.ffff6666.action, "kept");
     assert.equal(results.some((r) => r.dir === ownerOther), false, "a non griffin-<id8> name is not even a candidate");
-    for (const id of [ids.archivedDirty, ids.deletedOwnCommit, ids.live]) assert.ok(fs.existsSync(worktreeDir(reposRoot, id)));
+    for (const id of [ids.archivedDirty, ids.deletedOwnCommit]) assert.equal(fs.existsSync(worktreeDir(reposRoot, id)), false);
+    assert.ok(fs.existsSync(worktreeDir(reposRoot, ids.live)));
     assert.ok(fs.existsSync(ownerLookalike) && fs.existsSync(ownerOther));
 
     const left = branches(repoDir);

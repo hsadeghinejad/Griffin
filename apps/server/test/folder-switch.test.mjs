@@ -61,11 +61,15 @@ test("folder switch: the old tree is set aside whole, the new repo's tree takes 
     assert.equal(fs.existsSync(parked), false);
     assert.deepEqual(parkedTrees(reposRoot, chatId).map((t) => t.repo), ["beta"]);
 
-    // Archive: the clean set-aside beta tree goes, the dirty alpha tree stays.
+    // Archive: the clean set-aside beta tree goes; the alpha tree's unsaved file is committed on its
+    // local branch and the folder goes too. Coming back to alpha brings the file back, uncommitted.
     const outcome = await cleanupChatWorktree({ reposRoot, repo: "alpha", chatId });
-    assert.equal(outcome.removed, false);
+    assert.equal(outcome.removed, true, JSON.stringify(outcome));
+    assert.equal(outcome.saved.length, 1);
     assert.equal(fs.existsSync(parkedDir(dir, "beta")), false);
-    assert.ok(fs.existsSync(path.join(dir, "wip.txt")));
+    assert.equal(fs.existsSync(dir), false);
+    const again = await ensureChatWorktree({ reposRoot, repo: "alpha", chatId });
+    assert.equal(fs.readFileSync(path.join(again, "wip.txt"), "utf8"), "unsaved");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

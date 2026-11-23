@@ -165,8 +165,8 @@ test("a clean, unmodified worktree (zero own commits) is removed on archive", as
   }
 });
 
-test("a worktree with a local-only commit is kept even though origin/griffin/<id> never existed", async () => {
-  const { root, reposRoot } = setupRepo();
+test("a worktree with a local-only commit gives its folder back; the commit stays on its local branch", async () => {
+  const { root, reposRoot, repoDir } = setupRepo();
   try {
     const dir = await ensureChatWorktree({ reposRoot, repo: "myrepo", chatId: "chat-localonly" });
     fs.writeFileSync(path.join(dir, "local.txt"), "wip\n");
@@ -174,9 +174,11 @@ test("a worktree with a local-only commit is kept even though origin/griffin/<id
     git(["commit", "-q", "-m", "local work"], dir);
 
     assert.equal(await hasUnpushedCommits({ reposRoot, repo: "myrepo", chatId: "chat-localonly" }), true);
-    const outcome = await cleanupChatWorktree({ reposRoot, repo: "myrepo", chatId: "chat-localonly" });
-    assert.equal(outcome.removed, false, "a real local-only commit must never be silently dropped");
-    assert.ok(fs.existsSync(dir));
+    const mine = git(["rev-parse", "HEAD"], dir);
+    const outcome = await cleanupChatWorktree({ reposRoot, repo: "myrepo", chatId: "chat-localonly", log: { warn: () => {} } });
+    assert.equal(outcome.removed, true);
+    assert.equal(fs.existsSync(dir), false);
+    assert.equal(git(["rev-parse", "griffin/chatloca"], repoDir), mine, "a real local-only commit is never dropped: its branch keeps it");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -297,15 +299,16 @@ test("listRepos: a missing reposRoot returns an empty list rather than throwing"
   assert.deepEqual(listRepos(path.join(os.tmpdir(), "griffin-does-not-exist-xyz")), []);
 });
 
-test("cleanupChatWorktree: a dirty worktree is kept, with a reason", async () => {
+test("cleanupChatWorktree: a dirty worktree whose work git cannot hold (an ignored .env) is kept, with a reason", async () => {
   const { root, reposRoot } = setupRepo();
   try {
     const dir = await ensureChatWorktree({ reposRoot, repo: "myrepo", chatId: "chat-cleanupA" });
-    fs.writeFileSync(path.join(dir, "wip.txt"), "x");
+    fs.writeFileSync(path.join(dir, ".gitignore"), ".env\n");
+    fs.writeFileSync(path.join(dir, ".env"), "TOKEN=x\n");
     const outcome = await cleanupChatWorktree({ reposRoot, repo: "myrepo", chatId: "chat-cleanupA" });
     assert.equal(outcome.removed, false);
-    assert.ok(outcome.reason);
-    assert.ok(fs.existsSync(dir), "kept, not removed");
+    assert.match(outcome.reason, /ignored files git cannot keep: \.env/);
+    assert.ok(fs.existsSync(path.join(dir, ".env")), "kept, not removed");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
