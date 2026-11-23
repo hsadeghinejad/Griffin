@@ -43,6 +43,7 @@ import { IssuesButton, IssuesSheet, useChatIssues } from "./components/Issues.js
 import { planSummary } from "./chat-pane.js";
 import { BrowserPanel, useChatBrowser } from "./components/BrowserPanel.jsx";
 import { RepoChips } from "./components/RepoChips.jsx";
+import { ChatTitle } from "./components/ChatTitle.jsx";
 import { emptySide, sideQuoteKey, sideReducer } from "./side.js";
 import { loadUiPrefs, useFlag, useLook } from "./ui-prefs.js";
 import { arriveAt, isUnreadChat, lookAt, seedSeen, seenOf, syncSeen, useSeenVersion } from "./seen.js";
@@ -431,7 +432,7 @@ export default function App() {
     api(`/api/chats/${chat.id}`, { method: "PATCH", body })
       .then((data) => {
         if (!data?.chat) return;
-        const keys = ["mode", "model", "effort", "agent", "repo", "provider"];
+        const keys = ["mode", "model", "effort", "agent", "repo", "provider", "title"];
         setChanged({ id: data.chat.id, fields: Object.fromEntries(keys.filter((k) => k in data.chat).map((k) => [k, data.chat[k]])) });
       })
       .catch(setError);
@@ -768,7 +769,7 @@ export default function App() {
                         {t("← بازگشت")}
                       </button>
                     ) : null}
-                    <h1 className="min-w-0 flex-1 truncate text-sm font-medium" dir={textDir(chat?.title || t("گفتگوی جدید"))}>{chat?.title || t("گفتگوی جدید")}</h1>
+                    <ChatTitle chat={chat} onRename={chat ? (title) => patchChat({ title }) : null} />
                     {isPhone && chat ? <PhoneChatState state={stateOf(chat)} /> : null}
                     {chat?.mother && chat.personId && telegramView ? (
                       <button type="button" onClick={() => { window.location.hash = `/telegram/${chat.personId}`; }} className="press shrink-0 rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">
