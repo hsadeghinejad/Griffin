@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Griffin — مرورگر من",
   "short_name": "Griffin",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Lets your own Griffin assistant open, read and work in tabs of this browser. Every tab it controls says so at the top.",
   "minimum_chrome_version": "116",
   "permissions": [

@@ -232,7 +232,7 @@ export function createMyBrowser({ store, now = () => Date.now(), log = () => {},
     if (!paired()) return "";
     const recs = [...live.values()];
     if (!recs.length) return "\n\nThe owner's own Chrome: paired, but not connected right now (chrome_* tools will say so; he only has to open Chrome).";
-    return `\n\nThe owner's own Chrome is connected (${recs.map((r) => r.label).join(", ")}): chrome_* tools work in HIS real browser, with his logins — open, read, click, type, close and group tabs, read console/network for debugging. Use it when he asks for something in his browser or a page needs his session; for a plain test of a site use browser_* (the sandbox). Tabs you open go into your own Chrome window, in the «گریفین» group; his own tabs stay untouched unless he asks. Never type a password you were not given; never read cookies or tokens out of his pages into your answer.`;
+    return `\n\nThe owner's own Chrome is connected (${recs.map((r) => r.label).join(", ")}): chrome_* tools work in HIS real browser, with his logins — open, read, click, type, close and group tabs, read console/network for debugging. Use it when he asks for something in his browser or a page needs his session; for a plain test of a site use browser_* (the sandbox). Tabs you open go into your own Chrome window; his own tabs stay untouched unless he asks. Never type a password you were not given; never read cookies or tokens out of his pages into your answer.`;
   }
 
   return { newCode, status, forget, handleUpgrade, request, close, connected, paired, promptLine };
@@ -300,7 +300,7 @@ export function myBrowserTools(bridge, { store, chatId }) {
   });
   return {
     chrome_tabs: def(
-      "The owner's OWN Chrome (his real browser on his computer, logged in as him), through the Griffin extension. You work in your OWN window of it («Griffin's window»): open puts every new tab there (created when missing; ownWindow:false opens in the owner's current window instead), so your tabs never mix with his. Manage tabs: list (all windows, tabs and groups; griffin:true marks your window), open (a url in a new tab of your window, in the «گریفین» group; active:false keeps it in the background), window (bring your window to the front; with tabIds move those tabs into it), navigate (a tab to url, or go back|forward|reload), activate (bring a tab to the front), close (tabIds), group (tabIds into a group: new title/color, or an existing groupId), ungroup, move (to index / windowId), detach (stop controlling a tab: removes the badge and Chrome's debugging bar). Tabs you act in show «گریفین در حال کنترل این تب است».",
+      "The owner's OWN Chrome (his real browser on his computer, logged in as him), through the Griffin extension. You work in your OWN window of it («Griffin's window»): open puts every new tab there (created when missing; ownWindow:false opens in the owner's current window instead), so your tabs never mix with his. Manage tabs: list (all windows, tabs and groups; griffin:true marks your window), open (a url in a new tab of your window — no tab group there, the window is yours; active:false keeps it in the background), window (bring your window to the front; with tabIds move those tabs into it), navigate (a tab to url, or go back|forward|reload), activate (bring a tab to the front), close (tabIds), group (tabIds into a group: new title/color, or an existing groupId), ungroup, move (to index / windowId), detach (stop controlling a tab: removes the badge and Chrome's debugging bar). Tabs you act in show «گریفین در حال کنترل این تب است».",
       {
         action: { type: "string", enum: ["list", "open", "window", "navigate", "activate", "close", "group", "ungroup", "move", "detach"] },
         ownWindow: { type: "boolean", description: "open: false = in the owner's current window instead of yours" },
@@ -309,7 +309,7 @@ export function myBrowserTools(bridge, { store, chatId }) {
         tabId,
         tabIds: { type: "array", items: { type: "integer" } },
         active: { type: "boolean", description: "open: focus the new tab (default true)" },
-        group: { type: "boolean", description: "open: put the tab in the «گریفین» group (default true)" },
+        group: { type: "boolean", description: "open with ownWindow:false or windowId: put the tab in a «گریفین» group in that window (default true); tabs in your own window are never grouped" },
         groupId: { type: "integer" },
         title: { type: "string", description: "group: the group's title" },
         color: { type: "string", enum: ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"] },
