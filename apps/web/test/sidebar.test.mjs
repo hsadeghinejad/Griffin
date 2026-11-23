@@ -76,7 +76,7 @@ test("the sidebar is on the right of the RTL page and the chat pane on the left"
   assert.ok(app.indexOf("<Sidebar") < app.indexOf("<main ") && app.indexOf("<main ") < app.indexOf("<ChatPane"), "sidebar, chat, the chat pane in the RTL row");
   assert.match(app, /absolute inset-y-0 start-0/, "the phone drawer opens from the right (start) edge");
   const header = app.slice(app.indexOf("<header"), app.indexOf("</header>"));
-  assert.ok(header.indexOf('aria-label={t("منو")}') < header.indexOf("<h1"), "the menu button is first in the RTL row, on the right");
+  assert.ok(header.indexOf('aria-label={t("منو")}') < header.indexOf("<ChatTitle"), "the menu button is first in the RTL row, on the right");
 });
 
 test("no sub-agents in the list, error actions in the row menu, filters for this visit only", () => {
