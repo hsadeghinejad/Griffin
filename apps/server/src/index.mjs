@@ -51,7 +51,7 @@ import { createAccountLoads } from "./account-load.mjs";
 import { createTimelineCache } from "./timeline-cache.mjs";
 import { STT_DEFAULTS, sttRoutes } from "./stt.mjs";
 import { hasLiveBorrower, treeBorrowers, treeOwnerId, treeToRelease } from "./tree-borrowers.mjs";
-import { chatTreeState, cleanupChatWorktree, currentWorktree, ensureChatWorktree, isValidRepoName, listRepos, parkedTrees, shortId, sweepChatWorktrees, switchChatWorktree, worktreeCreationSettled } from "./worktrees.mjs";
+import { chatTreeState, cleanupChatWorktree, currentWorktree, ensureChatWorktree, isValidRepoName, listRepos, parkedTrees, shortId, sweepChatWorktrees, sweepIdleTrees, switchChatWorktree, worktreeCreationSettled } from "./worktrees.mjs";
 import { createRepoChatTools, repoRules } from "./repo-tools.mjs";
 import { createIntegrations, integrationRoutes } from "./integrations/manager.mjs";
 import { readTelegramApp } from "./integrations/telegram-app.mjs";
@@ -1723,8 +1723,14 @@ store.bus.on("chats", (change) => {
       ? cleanupChatWorktree({ reposRoot: REPOS_ROOT, repo: chat.repo, chatId: chat.id })
       : { removed: false, reason: "اجرای چت یا چت کناری‌اش متوقف نشد" })
     .then((result) => {
-      if (result.removed) store.updateChat(chat.id, { worktreePath: null });
+      // A tree whose work was saved on its branch keeps its stored path: the chat comes back on that
+      // branch (a -2 too), not on a fresh tree.
+      if (result.removed) store.updateChat(chat.id, { worktreePath: result.saved?.length ? chat.worktree_path : null });
       else if (result.reason) store.appendEvent(chat.id, null, "note", { text: `worktree نگه داشته شد: ${result.reason}` });
+      if (result.saved?.length) {
+        const where = result.saved.map((s) => `${s.branch} (${s.commit})`).join("، ");
+        store.appendEvent(chat.id, null, "note", { text: `پوشهٔ کاری آزاد شد؛ تغییرات ذخیره‌نشده روی branch محلی ${where} commit شد و با برگشتن به این چت سر جایش برمی‌گردد.` });
+      }
     })
     .catch((error) => console.error(`[worktree] cleanup ${chat.id}: ${error.message}`))
     .finally(() => cleaning.delete(chat.id));
@@ -1793,19 +1799,45 @@ const folderSwitch = {
     }
   },
 };
-{
-  // An archived chat whose side chat or fork is still open keeps its tree: they work in it.
-  const states = new Map(store.listRepoChats().map((row) => [shortId(row.id), row.archived && !hasLiveBorrower(store, row.id) ? "archived" : "active"]));
-  // A tree whose chat this install doesn't know is only "deleted" when it carries this install's own
-  // name. Another app may share the repos folder (Karsara beside a Griffin trial, 2026-10-17: 92 of its
-  // live chats lost their trees and branches because they were taken for deleted Griffin chats).
-  const own = new Set(["griffin", agentSlug(), gitPrefix()]);
-  sweepChatWorktrees({ reposRoot: REPOS_ROOT, chatState: (id8, prefix) => states.get(id8) || (own.has(prefix) && prefix !== "karsara" ? "deleted" : "unknown") })
-    .then((results) => {
-      for (const r of results.filter((x) => x.action === "removed")) console.log(`[worktree] swept ${r.dir} (${r.reason})`);
-    })
-    .catch((error) => console.error(`[worktree] sweep: ${error.message}`));
-}
+// At startup and once a day: trees of archived/deleted chats (sweepChatWorktrees), then the trees
+// agents and jobs made themselves that sat untouched for STRAY_TREE_IDLE_DAYS (default 7; 0 = off)
+// and hold nothing a remote lacks (sweepIdleTrees).
+const STRAY_TREE_IDLE_MS = Number(genv("STRAY_TREE_IDLE_DAYS", "7")) * 86_400_000;
+let sweepingTrees = false;
+const sweepTrees = async () => {
+  if (sweepingTrees) return;
+  sweepingTrees = true;
+  try {
+    const rows = store.listRepoChats();
+    // An archived chat whose side chat or fork is still open keeps its tree: they work in it.
+    const states = new Map(rows.map((row) => [shortId(row.id), row.archived && !hasLiveBorrower(store, row.id) ? "archived" : "active"]));
+    // A tree whose chat this install doesn't know is only "deleted" when it carries this install's own
+    // name. Another app may share the repos folder (Karsara beside a Griffin trial, 2026-10-17: 92 of its
+    // live chats lost their trees and branches because they were taken for deleted Griffin chats).
+    const own = new Set(["griffin", agentSlug(), gitPrefix()]);
+    const swept = await sweepChatWorktrees({ reposRoot: REPOS_ROOT, chatState: (id8, prefix) => states.get(id8) || (own.has(prefix) && prefix !== "karsara" ? "deleted" : "unknown") });
+    for (const r of swept.filter((x) => x.action === "removed")) console.log(`[worktree] swept ${r.dir} (${r.reason})`);
+    if (STRAY_TREE_IDLE_MS > 0) {
+      const named = [
+        ...rows.map((row) => row.worktree_path).filter(Boolean),
+        ...(store.listJobs?.() || []).map((job) => JSON.stringify(job)),
+      ];
+      const idle = await sweepIdleTrees({
+        reposRoot: REPOS_ROOT,
+        idleMs: STRAY_TREE_IDLE_MS,
+        chatIds: new Set(rows.map((row) => shortId(row.id))),
+        isReferenced: (dir) => named.some((text) => text.includes(path.basename(dir))),
+      });
+      for (const r of idle.filter((x) => x.action === "removed")) console.log(`[worktree] idle tree removed ${r.dir} (${r.reason})`);
+    }
+  } catch (error) {
+    console.error(`[worktree] sweep: ${error.message}`);
+  } finally {
+    sweepingTrees = false;
+  }
+};
+sweepTrees();
+setInterval(sweepTrees, 24 * 60 * 60_000).unref();
 
 // What a fresh session starts with: the chat's own earlier turns, and for a side chat the main
 // chat's conversation before them (side chats). The message being sent now is added
