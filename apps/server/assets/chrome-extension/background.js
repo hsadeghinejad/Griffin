@@ -300,25 +300,69 @@ const badgeVisibility = (tabId, visible) =>
   cdp(tabId, "Runtime.evaluate", { expression: `(()=>{const b=document.getElementById(${JSON.stringify(BADGE_ID)});if(b)b.style.visibility=${visible ? "''" : "'hidden'"}})()` }).catch(() => {});
 
 // Griffin's own window (owner 2026-10-31: «یه مرورگر جدید باز کنی و کلا توی اون کار کنی»): every tab it
-// opens goes there, so its work never mixes with the owner's own tabs. Its id is kept in storage.session,
-// which Chrome wipes on a browser restart or an extension reload while the window itself comes back with
-// its «گریفین» group: a window that still holds that group is taken back instead of opening another one
-// (owner 2026-11-22: every «open» made a new group). Closed by the owner, the next open makes a new one.
+// opens goes there, so its work never mixes with the owner's own tabs. The window itself is the marker:
+// its tabs are NOT put in a tab group. Chrome saves every tab group (the chips in the bookmarks bar) and
+// keeps it when the group closes — the window closed by the owner, or Griffin closing its last tab — and
+// an extension can neither see nor delete a saved group, so each new window left one more «گریفین» chip
+// behind (owner 2026-11-23). Its id is kept in storage.session, which Chrome wipes on a browser restart or
+// an extension reload while the window itself comes back: the window whose tabs are exactly the ones
+// Griffin last had (storage.local) is taken back instead of opening another one.
+const BLANK_URL = /^(about:blank|chrome:\/\/newtab\/?)$/;
+const tabUrl = (t) => t.url || t.pendingUrl || "";
+
+async function rememberGriffinTabs() {
+  const { griffinWindowId } = await chrome.storage.session.get("griffinWindowId");
+  if (griffinWindowId == null) return;
+  const tabs = await chrome.tabs.query({ windowId: griffinWindowId }).catch(() => null);
+  if (!tabs) return;
+  await chrome.storage.local.set({ griffinUrls: tabs.map(tabUrl).filter((u) => u && !BLANK_URL.test(u)) });
+}
+chrome.tabs.onUpdated.addListener((_id, info) => { if (info.url) rememberGriffinTabs().catch(() => {}); });
+chrome.tabs.onAttached.addListener(() => rememberGriffinTabs().catch(() => {}));
+chrome.tabs.onDetached.addListener(() => rememberGriffinTabs().catch(() => {}));
+// A window closing (or Chrome quitting) keeps the list: that is what finds the window after a restart.
+chrome.tabs.onRemoved.addListener((_id, info) => { if (!info.isWindowClosing) rememberGriffinTabs().catch(() => {}); });
+
+// A window an older version marked with a «گریفین» group: its tabs leave the group (best effort — Chrome
+// may refuse it for a saved group) so no group lives on in Griffin's window.
+async function dropOldGroup(win) {
+  const ids = [];
+  for (const t of win.tabs) {
+    if (t.groupId < 0) continue;
+    const g = await chrome.tabGroups.get(t.groupId).catch(() => null);
+    if (g?.title === GROUP_TITLE) ids.push(t.id);
+  }
+  if (ids.length) await chrome.tabs.ungroup(ids).catch(() => {});
+}
+
+async function findGriffinWindow() {
+  const wins = await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] });
+  // An older version's window: all of it one «گریفین» group. A «گریفین» group also sits in the owner's own
+  // window when a tab was opened there (ownWindow:false), and that window is never taken over.
+  const groups = await chrome.tabGroups.query({ title: GROUP_TITLE }).catch(() => []);
+  for (const g of groups) {
+    const w = wins.find((x) => x.id === g.windowId);
+    if (w?.tabs.length && w.tabs.every((t) => t.groupId === g.id || BLANK_URL.test(tabUrl(t)))) return w;
+  }
+  const { griffinUrls } = await chrome.storage.local.get("griffinUrls");
+  if (!griffinUrls?.length) return null;
+  const want = [...griffinUrls].sort().join("\n");
+  return wins.find((w) => w.tabs.map(tabUrl).filter((u) => !BLANK_URL.test(u)).sort().join("\n") === want) || null;
+}
+
 async function griffinWindow({ create = true } = {}) {
   const { griffinWindowId } = await chrome.storage.session.get("griffinWindowId");
   if (griffinWindowId != null) {
-    try { return await chrome.windows.get(griffinWindowId, { populate: true }); } catch {}
+    try {
+      const w = await chrome.windows.get(griffinWindowId, { populate: true });
+      await dropOldGroup(w);
+      return w;
+    } catch {}
   }
-  // Only a window that is all Griffin's: a «گریفین» group also sits in the owner's own window when a tab
-  // was opened there (ownWindow:false), and that window is never taken over.
-  const groups = await chrome.tabGroups.query({ title: GROUP_TITLE }).catch(() => []);
-  let back = null;
-  for (const g of groups) {
-    const w = await chrome.windows.get(g.windowId, { populate: true }).catch(() => null);
-    if (w?.type === "normal" && w.tabs.length && w.tabs.every((t) => t.groupId === g.id || /^(about:blank|chrome:\/\/newtab\/?)$/.test(t.url || t.pendingUrl || ""))) { back = w; break; }
-  }
+  const back = await findGriffinWindow().catch(() => null);
   if (back) {
     await chrome.storage.session.set({ griffinWindowId: back.id });
+    await dropOldGroup(back);
     return back;
   }
   if (!create) return null;
@@ -685,7 +729,6 @@ async function handle(cmd, a) {
         const blank = win.tabs.length === 1 && /^(about:blank|chrome:\/\/newtab\/?)$/.test(win.tabs[0].url || win.tabs[0].pendingUrl || "") ? win.tabs[0] : null;
         const made = blank || await chrome.tabs.create({ url: "about:blank", active: a.active !== false, windowId: win.id });
         if (blank && /^chrome:/.test(blank.url || blank.pendingUrl || "")) await chrome.tabs.update(blank.id, { url: "about:blank" });
-        if (a.group !== false) await addToGroup(made.id).catch(() => {});
         return made;
       });
     }
@@ -713,7 +756,6 @@ async function handle(cmd, a) {
       const w = await griffinWindow();
       if (ids.length) {
         await chrome.tabs.move(ids, { windowId: w.id, index: -1 });
-        for (const id of ids) await addToGroup(id).catch(() => {});
       }
       return w;
     });
