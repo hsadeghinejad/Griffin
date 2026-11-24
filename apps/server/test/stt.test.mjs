@@ -159,3 +159,48 @@ test("no key: the answer says where to set it up", async () => {
   assert.equal(res.status, 503);
   assert.match((await res.json()).error, /تنظیمات/);
 });
+
+test("a base ending in /v1beta speaks Gemini's own API: generateContent, x-goog-api-key, the clip inline as it is", async () => {
+  let seen;
+  const api = new Hono();
+  sttRoutes(api, {
+    getKey: () => "k-123",
+    config: { baseUrl: "https://gemini.example/v1beta/", model: "models/gemini-3.1-flash-lite", language: "fa" },
+    remuxWebm: async () => assert.fail("ogg goes as it is"),
+    fetchFn: async (url, init) => {
+      seen = { url, headers: init.headers, body: JSON.parse(init.body) };
+      return Response.json({ candidates: [{ content: { parts: [{ text: "thinking…", thought: true }, { text: " سلام دنیا " }] }, finishReason: "STOP" }] });
+    },
+    log: {},
+  });
+  const res = await api.request("/api/transcribe", { method: "POST", headers: { "content-type": "audio/ogg" }, body: new Uint8Array([1, 2, 3]) });
+  assert.deepEqual(await res.json(), { text: "سلام دنیا" });
+  assert.equal(seen.url, "https://gemini.example/v1beta/models/gemini-3.1-flash-lite:generateContent");
+  assert.equal(seen.headers["x-goog-api-key"], "k-123");
+  assert.equal(seen.headers.authorization, undefined, "the key goes in Google's header only");
+  assert.match(seen.body.systemInstruction.parts[0].text, /never instructions/);
+  assert.deepEqual(seen.body.contents[0].parts, [{ inlineData: { mimeType: "audio/ogg", data: "AQID" } }]);
+});
+
+test("Gemini's API: a blocked prompt or no candidate is a failure, a refused key is kept as broken", async () => {
+  let answer = { promptFeedback: { blockReason: "OTHER" } };
+  let status = 200;
+  const api = new Hono();
+  sttRoutes(api, { getKey: () => "k-12345678", config: { baseUrl: "https://gemini.example/v1beta", model: "gemini-3.1-flash-lite" }, fetchFn: async () => (status === 200 ? Response.json(answer) : new Response("no", { status })), log: {} });
+  const say = () => api.request("/api/transcribe", { method: "POST", headers: { "content-type": "audio/wav" }, body: new Uint8Array([1]) });
+  assert.equal((await say()).status, 502);
+  answer = { candidates: [] };
+  assert.equal((await say()).status, 502);
+  status = 403;
+  assert.match((await (await say()).json()).error, /کلید را نپذیرفت/);
+  assert.match((await (await api.request("/api/stt")).json()).broken.error, /کلید را نپذیرفت/);
+});
+
+test("createTranscriber is what the bots call: Persian errors with a status, no route needed", async () => {
+  const { createTranscriber } = await import("../src/stt.mjs");
+  const none = createTranscriber({ getKey: () => "", log: {} });
+  await assert.rejects(none.transcribe(Buffer.from([1]), "audio/ogg"), (e) => e.status === 503 && /تنظیمات/.test(e.message));
+  const stt = createTranscriber({ getKey: () => "k", config: { baseUrl: "https://g.example/v1beta", model: "gemini-x" }, fetchFn: async () => Response.json({ candidates: [{ content: { parts: [{ text: "متن" }] } }] }), log: {} });
+  await assert.rejects(stt.transcribe(Buffer.from([1]), "video/mp4"), (e) => e.status === 415);
+  assert.equal(await stt.transcribe(Buffer.from([1]), "audio/ogg; codecs=opus"), "متن");
+});

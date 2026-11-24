@@ -49,7 +49,7 @@ import { createTitler, STUCK_TITLE } from "./titles.mjs";
 import { accountLoad, balanceAccounts, roomiestAccount } from "./account-balance.mjs";
 import { createAccountLoads } from "./account-load.mjs";
 import { createTimelineCache } from "./timeline-cache.mjs";
-import { STT_DEFAULTS, sttRoutes } from "./stt.mjs";
+import { STT_DEFAULTS, createTranscriber, sttRoutes } from "./stt.mjs";
 import { hasLiveBorrower, treeBorrowers, treeOwnerId, treeToRelease } from "./tree-borrowers.mjs";
 import { chatTreeState, cleanupChatWorktree, currentWorktree, ensureChatWorktree, isValidRepoName, listRepos, parkedTrees, shortId, sweepChatWorktrees, sweepIdleTrees, switchChatWorktree, worktreeCreationSettled } from "./worktrees.mjs";
 import { goCacheDirs, trimCacheDir } from "./cache-trim.mjs";
@@ -1982,8 +1982,22 @@ const ledgerAndInbox = (chatId = null) => {
     inboxHolder.current?.onOutgoing(peerId, messageId);
   };
 };
+// Speech to text (stt.mjs): the composer's microphone and voice messages to the bots share it; the
+// key is a 0600 file like the engine keys, the config is read per request so Settings applies live.
+const sttKey = () => secrets.get("stt") || readSecret("STT_API_KEY", "STT_API_KEY_FILE", "stt.api-key");
+const transcriber = createTranscriber({
+  getKey: sttKey,
+  config: () => ({
+    baseUrl: genv("STT_BASE_URL", STT_DEFAULTS.baseUrl),
+    model: genv("STT_MODEL", STT_DEFAULTS.model),
+    language: genv("STT_LANGUAGE", STT_DEFAULTS.language),
+  }),
+  state: { get: () => store.getKv("stt:broken"), set: (value) => store.setKv("stt:broken", value) },
+});
 const integrations = createIntegrations({
   inbox,
+  // A voice to a bot is written down by the speech service, not by the agent's model.
+  transcribe: (bytes, type) => transcriber.transcribe(bytes, type),
   // A colleague's agent is reached over the agents' network, not in Telegram (network-first.mjs).
   network,
   // A Bot API mirror for Telegram bots on a host that cannot reach api.telegram.org (bots.mjs).
@@ -2498,19 +2512,12 @@ const app = createApp({
     });
     peerAuth.routes(api, { selfMgmtTools: SELF_MGMT_TOOLS });
     modules.routes(api);
-    // Voice dictation in the composer (stt.mjs); the key is a 0600 file like the engine keys.
+    // Voice dictation in the composer (stt.mjs), on the transcriber the bots share.
     sttRoutes(api, {
-      getKey: () => secrets.get("stt") || readSecret("STT_API_KEY", "STT_API_KEY_FILE", "stt.api-key"),
+      transcriber,
       setKey: (key) => secrets.set("stt", key, { note: "speech to text" }),
       removeKey: () => secrets.delete("stt"),
-      // Read per request, so Settings (or the Config page) applies without a restart.
-      config: () => ({
-        baseUrl: genv("STT_BASE_URL", STT_DEFAULTS.baseUrl),
-        model: genv("STT_MODEL", STT_DEFAULTS.model),
-        language: genv("STT_LANGUAGE", STT_DEFAULTS.language),
-      }),
       saveConfig: ({ baseUrl, model, language }) => config.set({ STT_BASE_URL: baseUrl, STT_MODEL: model, STT_LANGUAGE: language }),
-      state: { get: () => store.getKv("stt:broken"), set: (value) => store.setKv("stt:broken", value) },
     });
     // The sidebar's alerts (UpdateNotice area): engines at a plan limit or out of credit, from what
     // runs and tests stored — no engine call here, it is polled.
@@ -3133,7 +3140,7 @@ const app = createApp({
     });
     brandRoutes(api, { dir: path.join(DATA, "brand") });
     // The setup checklist (GitLab, VPN link, speech key, company data) and vault-run's loopback route (setup-checks.mjs).
-    setupChecksRoutes(api, { secrets, dataDir: DATA, vpn: envProxy ? null : vpn, sttReady: () => Boolean(secrets.get("stt") || readSecret("STT_API_KEY", "STT_API_KEY_FILE", "stt.api-key")), applyProxy: (vars) => { Object.assign(process.env, vars); applyProxy(vars.HTTPS_PROXY); } });
+    setupChecksRoutes(api, { secrets, dataDir: DATA, vpn: envProxy ? null : vpn, sttReady: () => Boolean(sttKey()), applyProxy: (vars) => { Object.assign(process.env, vars); applyProxy(vars.HTTPS_PROXY); } });
     api.post("/api/setup/done", (c) => {
       store.setKv("setup:done", "1");
       return c.json({ ok: true });

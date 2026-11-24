@@ -33,7 +33,7 @@ const OWNER_ASK_WAIT_MS = 3 * 60_000;
 const CHAT_MENU_SIZE = 8;
 const CHAT_LAST_MAX = 1500;
 
-export function createIntegrations({ store, runner, timelines = null, asks, network = null, peerAuth = null, publicUrl = "", fetchImpl = fetch, telegramProxy = null, channelFactories = {}, login = null, pendingWork = () => 0, burstMs = 0, watched = isWatched, ownerAskWaitMs = OWNER_ASK_WAIT_MS, telegramApp = () => null, ownerJobApprovals = () => false, telegramBotApi: telegramBotApiRaw = "", inbox = null, sendFiles = () => true, modelChoices = null, log = console }) {
+export function createIntegrations({ store, runner, timelines = null, asks, network = null, peerAuth = null, publicUrl = "", fetchImpl = fetch, telegramProxy = null, channelFactories = {}, login = null, pendingWork = () => 0, burstMs = 0, watched = isWatched, ownerAskWaitMs = OWNER_ASK_WAIT_MS, transcribe = null, telegramApp = () => null, ownerJobApprovals = () => false, telegramBotApi: telegramBotApiRaw = "", inbox = null, sendFiles = () => true, modelChoices = null, log = console }) {
   const channels = new Map(); // integrationId -> channel
   const partsHeld = new Map(); // `${integrationId}:${externalChat}` -> { total, parts, at, timer, args } (receivePeerAgent)
   // Each ask_owner gets a short id embedded in Telegram callback_data so buttons cannot
@@ -210,6 +210,8 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
         integration,
         api: createBotApi({ kind, token: integration.secret, fetchImpl, apiBase: telegramBotApi }),
         bridge,
+        // Voice messages to the bot (stt.mjs createTranscriber), written down by the speech service.
+        transcribe,
         log,
         webhookUrl,
         webhookSecret: webhookUrl ? botWebhookSecret(integration.id) : null,
