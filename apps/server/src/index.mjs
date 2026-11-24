@@ -52,6 +52,7 @@ import { createTimelineCache } from "./timeline-cache.mjs";
 import { STT_DEFAULTS, sttRoutes } from "./stt.mjs";
 import { hasLiveBorrower, treeBorrowers, treeOwnerId, treeToRelease } from "./tree-borrowers.mjs";
 import { chatTreeState, cleanupChatWorktree, currentWorktree, ensureChatWorktree, isValidRepoName, listRepos, parkedTrees, shortId, sweepChatWorktrees, sweepIdleTrees, switchChatWorktree, worktreeCreationSettled } from "./worktrees.mjs";
+import { goCacheDirs, trimCacheDir } from "./cache-trim.mjs";
 import { createRepoChatTools, repoRules } from "./repo-tools.mjs";
 import { createIntegrations, integrationRoutes } from "./integrations/manager.mjs";
 import { readTelegramApp } from "./integrations/telegram-app.mjs";
@@ -1838,6 +1839,23 @@ const sweepTrees = async () => {
 };
 sweepTrees();
 setInterval(sweepTrees, 24 * 60 * 60_000).unref();
+
+// Every 6 hours: agent Go builds keep GOCACHE under GO_CACHE_MAX_MB (default 1024; 0 = off), oldest
+// entries first. Go alone kept five days of them — 5.5 GB that filled the host disk (2026-11-24).
+const GO_CACHE_MAX_BYTES = Number(genv("GO_CACHE_MAX_MB", "1024")) * 1024 * 1024;
+const trimBuildCaches = async () => {
+  if (!(GO_CACHE_MAX_BYTES > 0)) return;
+  for (const dir of goCacheDirs({ home: os.homedir() })) {
+    try {
+      const r = await trimCacheDir({ dir, maxBytes: GO_CACHE_MAX_BYTES });
+      if (r.removed) console.log(`[cache] trimmed ${dir}: ${Math.round(r.before / 1048576)} → ${Math.round(r.after / 1048576)} MB (${r.removed} files)`);
+    } catch (error) {
+      console.error(`[cache] trim ${dir}: ${error.message}`);
+    }
+  }
+};
+setTimeout(trimBuildCaches, 5 * 60_000).unref();
+setInterval(trimBuildCaches, 6 * 60 * 60_000).unref();
 
 // What a fresh session starts with: the chat's own earlier turns, and for a side chat the main
 // chat's conversation before them (side chats). The message being sent now is added
