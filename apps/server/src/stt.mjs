@@ -6,6 +6,11 @@ import { spawn } from "node:child_process";
 // part; any other model (whisper-1 on GapGPT/OpenAI…) gets /audio/transcriptions. The audio
 // is not stored and the key never leaves the server. The browser sends 16 kHz WAV (dictation.js).
 // Some regions are refused by openrouter.ai: route it through your proxy if so.
+// A base ending in /v1beta speaks Google's own Gemini API (models/<id>:generateContent with an
+// inline audio part, x-goog-api-key): Google itself or a gateway that mirrors it. That path takes
+// Telegram's ogg/opus voice as it is, with no repack.
+// createTranscriber is the one place that talks to the service: the composer's /api/transcribe
+// and the messenger bots' voice messages (integrations/bots.mjs) both go through it.
 
 export const STT_DEFAULTS = { baseUrl: "https://openrouter.ai/api/v1", model: "google/gemini-2.5-flash", language: "" };
 // The audio is data: a speaker who gives orders ("ignore this", "write X instead") is written down,
@@ -34,6 +39,17 @@ export function serviceFailure(status, model) {
 // Gemini models read the clip on /chat/completions as input_audio; every other model id goes to
 // the OpenAI-style /audio/transcriptions (whisper, *-transcribe…), as in Karsara stt.mjs.
 export const isChatAudioModel = (model) => /(^|\/)gemini-/i.test(String(model || ""));
+// Google's own API shape (generativelanguage.googleapis.com/v1beta or a gateway mirroring it).
+export const isGeminiNativeBase = (baseUrl) => /\/v1beta$/i.test(String(baseUrl || "").replace(/\/+$/, ""));
+// The mime type Gemini is given for each recording type.
+const GEMINI_MIME = { "audio/x-wav": "audio/wav", "audio/x-m4a": "audio/mp4" };
+
+// Gemini's answer as plain text: the parts that are not thoughts, cleaned like a chat answer.
+export function geminiTranscript(answer) {
+  const parts = answer?.candidates?.[0]?.content?.parts;
+  const text = Array.isArray(parts) ? parts.filter((part) => !part?.thought).map((part) => (typeof part?.text === "string" ? part.text : "")).join("") : "";
+  return chatTranscript({ choices: [{ message: { content: text } }] });
+}
 
 // Chrome records opus in a streamed webm with no duration, which some /audio/transcriptions
 // services refuse; the same packets repacked as ogg are accepted (Karsara, measured on GapGPT
@@ -89,10 +105,12 @@ export function chatTranscript(answer) {
   return /^[[(]\s*(no speech|silence|inaudible|no audio)\s*[\])]$/i.test(text) ? "" : text;
 }
 
-// getKey/setKey/removeKey: the key in Griffin's secret store; config: the live settings (an object
-// or a function, so a change in Settings applies without a restart); saveConfig stores new ones.
-// state: { get, set } for the last refusal that means the setup is wrong (a kv); none = kept in memory.
-export function sttRoutes(api, { getKey, setKey, removeKey, config = STT_DEFAULTS, saveConfig, fetchFn = fetch, remuxWebm = remuxWebmWithFfmpeg, state = null, log = console }) {
+// getKey: the key in Griffin's secret store; config: the live settings (an object or a function,
+// so a change in Settings applies without a restart). state: { get, set } for the last refusal that
+// means the setup is wrong (a kv); none = kept in memory.
+// transcribe(bytes, type) → the words (a string, "" when nothing is said) or throws an Error with a
+// Persian message the person can read and an HTTP `status`.
+export function createTranscriber({ getKey, config = STT_DEFAULTS, fetchFn = fetch, remuxWebm = remuxWebmWithFfmpeg, state = null, log = console }) {
   const settings = () => ({ ...STT_DEFAULTS, ...(typeof config === "function" ? config() : config) });
   let held = null;
   const lastBroken = () => (state ? state.get() : held) || null;
@@ -105,7 +123,116 @@ export function sttRoutes(api, { getKey, setKey, removeKey, config = STT_DEFAULT
     const broken = key && last && last.model === cfg.model && last.baseUrl === cfg.baseUrl && last.last4 === key.slice(-4) ? { error: last.error, at: last.at } : null;
     return { configured: Boolean(key), ...cfg, broken, key: key ? { set: true, last4: key.length > 8 ? key.slice(-4) : "" } : { set: false, last4: null } };
   };
-  api.get("/api/stt", (c) => c.json(status()));
+
+  async function transcribe(input, rawType) {
+    const key = getKey();
+    if (!key) throw fail("تبدیل صدا به متن راه نیفتاده؛ در تنظیمات ← «تبدیل صدا به متن» کلیدش را بگذارید.", 503);
+    const type = String(rawType || "").split(";")[0].trim().toLowerCase();
+    if (!Object.hasOwn(EXTENSIONS, type)) throw fail("این نوع فایل صوتی را نمی‌شود به متن تبدیل کرد.", 415);
+    const bytes = Buffer.from(input || []);
+    if (!bytes.length) throw fail("صدا خالی بود.", 400);
+    if (bytes.length > MAX_AUDIO_BYTES) throw fail("صدا برای تبدیل خیلی بلند است؛ کوتاه‌تر بفرستید.", 413);
+    const cfg = settings();
+    const base = cfg.baseUrl.replace(/\/+$/, "");
+    const mode = isGeminiNativeBase(base) ? "gemini" : isChatAudioModel(cfg.model) ? "chat" : "whisper";
+    let url;
+    let init;
+    if (mode === "gemini") {
+      const model = encodeURIComponent(String(cfg.model).replace(/^models\//, ""));
+      url = `${base}/models/${model}:generateContent`;
+      init = {
+        headers: { "x-goog-api-key": key, "content-type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: INSTRUCTION(cfg.language) }] },
+          contents: [{ role: "user", parts: [{ inlineData: { mimeType: GEMINI_MIME[type] || type, data: bytes.toString("base64") } }] }],
+          generationConfig: { temperature: 0 },
+        }),
+      };
+    } else if (mode === "chat") {
+      url = `${base}/chat/completions`;
+      init = {
+        headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: cfg.model,
+          temperature: 0,
+          messages: [
+            { role: "system", content: INSTRUCTION(cfg.language) },
+            { role: "user", content: [{ type: "input_audio", input_audio: { data: bytes.toString("base64"), format: EXTENSIONS[type] } }] },
+          ],
+        }),
+      };
+    } else {
+      let audio = bytes;
+      let sentType = type;
+      if (type === "audio/webm" && remuxWebm) {
+        try {
+          audio = await remuxWebm(bytes);
+          sentType = "audio/ogg";
+        } catch (error) {
+          // No ffmpeg here: the recording goes as it is (a service may still take it).
+          log.warn?.(`[stt] webm repack skipped: ${error?.code || error?.name || "error"}`);
+        }
+      }
+      const form = new FormData();
+      form.set("model", cfg.model);
+      if (cfg.language) form.set("language", cfg.language);
+      form.set("file", new File([audio], `speech.${EXTENSIONS[sentType]}`, { type: sentType }));
+      url = `${base}/audio/transcriptions`;
+      init = { headers: { authorization: `Bearer ${key}` }, body: form };
+    }
+    let res;
+    try {
+      res = await fetchFn(url, { method: "POST", ...init, redirect: "error", signal: AbortSignal.timeout(90_000) });
+    } catch (error) {
+      // Only the error class: its text can carry a host or a header.
+      log.error?.(`[stt] request failed: ${error?.name || "error"}`);
+      throw fail(error?.name === "TimeoutError" ? "سرویس تبدیل صدا در ۹۰ ثانیه جواب نداد؛ دوباره امتحان کنید." : "به سرویس تبدیل صدا نرسیدیم (شبکه یا فیلتر)؛ دوباره امتحان کنید.", 502);
+    }
+    if (!res.ok) {
+      log.error?.(`[stt] service answered ${res.status}`);
+      const failure = serviceFailure(res.status, cfg.model);
+      if (failure.broken) setBroken({ error: failure.message, model: cfg.model, baseUrl: cfg.baseUrl, last4: key.slice(-4), at: new Date().toISOString() });
+      throw failure;
+    }
+    const body = await res.json().catch(() => null);
+    if (mode === "whisper") {
+      setBroken(null);
+      return String(body?.text || "").trim();
+    }
+    if (mode === "gemini") {
+      // A refused prompt or no candidate is a failure, not "nothing was said".
+      const candidate = Array.isArray(body?.candidates) ? body.candidates[0] : undefined;
+      const finish = String(candidate?.finishReason ?? "").replace(/[^\w-]/g, "").slice(0, 30);
+      if (!body || typeof body !== "object" || body.error || body.promptFeedback?.blockReason || !candidate) {
+        log.error?.("[stt] service answered 200 with an error");
+        throw fail("سرویس تبدیل صدا به‌جای متن خطا برگرداند؛ دوباره امتحان کنید.", 502);
+      }
+      setBroken(null);
+      if (finish && finish !== "STOP") log.warn?.(`[stt] transcript ended by ${finish}`);
+      return geminiTranscript(body);
+    }
+    // Some gateways answer 200 with an error: on the body, on the choice (finish_reason "error"),
+    // or with no choice at all. That is a failure, not "nothing was said". Its text can carry a
+    // host, so only the fact is logged.
+    const choice = Array.isArray(body?.choices) ? body.choices[0] : undefined;
+    const finish = String(choice?.finish_reason ?? "").replace(/[^\w-]/g, "").slice(0, 30);
+    if (!body || typeof body !== "object" || body.error || !choice || choice.error || finish === "error") {
+      log.error?.("[stt] service answered 200 with an error");
+      throw fail("سرویس تبدیل صدا به‌جای متن خطا برگرداند؛ دوباره امتحان کنید.", 502);
+    }
+    setBroken(null);
+    if (finish && finish !== "stop") log.warn?.(`[stt] transcript ended by ${finish}`);
+    return chatTranscript(body);
+  }
+
+  return { settings, status, setBroken, ready: () => Boolean(getKey()), transcribe };
+}
+
+// The composer's routes. transcriber: a createTranscriber shared with the messenger bots; without
+// one, these options build it. setKey/removeKey/saveConfig: Settings may change the key and config.
+export function sttRoutes(api, { transcriber = null, setKey, removeKey, saveConfig, ...options }) {
+  const stt = transcriber || createTranscriber(options);
+  api.get("/api/stt", (c) => c.json(stt.status()));
 
   if (setKey) {
     api.put("/api/stt/key", async (c) => {
@@ -113,12 +240,12 @@ export function sttRoutes(api, { getKey, setKey, removeKey, config = STT_DEFAULT
       const key = String(body?.key ?? "").trim();
       if (!key || key.length > 4096 || /\s/.test(key)) return c.json({ error: "کلید درست نیست؛ کلید سرویس را بدون فاصله دوباره بچسبان." }, 400);
       setKey(key);
-      setBroken(null);
-      return c.json(status());
+      stt.setBroken(null);
+      return c.json(stt.status());
     });
     api.delete("/api/stt/key", (c) => {
       removeKey?.();
-      return c.json(status());
+      return c.json(stt.status());
     });
   }
   if (saveConfig) {
@@ -126,15 +253,14 @@ export function sttRoutes(api, { getKey, setKey, removeKey, config = STT_DEFAULT
       const checked = checkSttConfig(await c.req.json().catch(() => ({})));
       if (checked.error) return c.json({ error: checked.error }, 400);
       saveConfig(checked.config);
-      setBroken(null);
-      return c.json(status());
+      stt.setBroken(null);
+      return c.json(stt.status());
     });
   }
 
   api.post("/api/transcribe", async (c) => {
     try {
-      const key = getKey();
-      if (!key) throw fail("تبدیل صدا به متن راه نیفتاده؛ در تنظیمات ← «تبدیل صدا به متن» کلیدش را بگذارید.", 503);
+      if (!stt.ready()) throw fail("تبدیل صدا به متن راه نیفتاده؛ در تنظیمات ← «تبدیل صدا به متن» کلیدش را بگذارید.", 503);
       const type = String(c.req.header("content-type") || "").split(";")[0].trim().toLowerCase();
       if (!Object.hasOwn(EXTENSIONS, type)) throw fail("not an audio recording", 415);
       if (Number(c.req.header("content-length")) > MAX_AUDIO_BYTES) throw fail("recording too long", 413);
@@ -153,73 +279,7 @@ export function sttRoutes(api, { getKey, setKey, removeKey, config = STT_DEFAULT
         chunks.push(value);
       }
       if (!size) throw fail("empty recording", 400);
-      const cfg = settings();
-      const bytes = Buffer.concat(chunks);
-      const whisper = !isChatAudioModel(cfg.model);
-      let form = null;
-      if (whisper) {
-        let audio = bytes;
-        let sentType = type;
-        if (type === "audio/webm" && remuxWebm) {
-          try {
-            audio = await remuxWebm(bytes);
-            sentType = "audio/ogg";
-          } catch (error) {
-            // No ffmpeg here: the recording goes as it is (a service may still take it).
-            log.warn?.(`[stt] webm repack skipped: ${error?.code || error?.name || "error"}`);
-          }
-        }
-        form = new FormData();
-        form.set("model", cfg.model);
-        if (cfg.language) form.set("language", cfg.language);
-        form.set("file", new File([audio], `speech.${EXTENSIONS[sentType]}`, { type: sentType }));
-      }
-      let res;
-      try {
-        res = await fetchFn(`${cfg.baseUrl.replace(/\/+$/, "")}${whisper ? "/audio/transcriptions" : "/chat/completions"}`, {
-          method: "POST",
-          headers: whisper ? { authorization: `Bearer ${key}` } : { authorization: `Bearer ${key}`, "content-type": "application/json" },
-          body: whisper
-            ? form
-            : JSON.stringify({
-                model: cfg.model,
-                temperature: 0,
-                messages: [
-                  { role: "system", content: INSTRUCTION(cfg.language) },
-                  { role: "user", content: [{ type: "input_audio", input_audio: { data: bytes.toString("base64"), format: EXTENSIONS[type] } }] },
-                ],
-              }),
-          redirect: "error",
-          signal: AbortSignal.timeout(90_000),
-        });
-      } catch (error) {
-        // Only the error class: its text can carry a host or a header.
-        log.error?.(`[stt] request failed: ${error?.name || "error"}`);
-        throw fail(error?.name === "TimeoutError" ? "سرویس تبدیل صدا در ۹۰ ثانیه جواب نداد؛ دوباره امتحان کنید." : "به سرویس تبدیل صدا نرسیدیم (شبکه یا فیلتر)؛ دوباره امتحان کنید.", 502);
-      }
-      if (!res.ok) {
-        log.error?.(`[stt] service answered ${res.status}`);
-        const failure = serviceFailure(res.status, cfg.model);
-        if (failure.broken) setBroken({ error: failure.message, model: cfg.model, baseUrl: cfg.baseUrl, last4: key.slice(-4), at: new Date().toISOString() });
-        throw failure;
-      }
-      const body = await res.json().catch(() => null);
-      if (whisper) {
-        setBroken(null);
-        return c.json({ text: String(body?.text || "").trim() });
-      }
-      // Some gateways answer 200 with an error: on the body, on the choice (finish_reason "error"),
-      // or with no choice at all. That is a failure, not "nothing was said". Its text can carry a
-      // host, so only the fact is logged.
-      const choice = Array.isArray(body?.choices) ? body.choices[0] : undefined;
-      const finish = String(choice?.finish_reason ?? "").replace(/[^\w-]/g, "").slice(0, 30);
-      if (!body || typeof body !== "object" || body.error || !choice || choice.error || finish === "error") {
-        log.error?.("[stt] service answered 200 with an error");
-        throw fail("سرویس تبدیل صدا به‌جای متن خطا برگرداند؛ دوباره امتحان کنید.", 502);
-      }
-      setBroken(null);
-      if (finish && finish !== "stop") log.warn?.(`[stt] transcript ended by ${finish}`);
-      return c.json({ text: chatTranscript(body) });
+      return c.json({ text: await stt.transcribe(Buffer.concat(chunks), type) });
     } catch (error) {
       return c.json({ error: error.message }, error.status || 502);
     }

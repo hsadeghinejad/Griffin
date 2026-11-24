@@ -115,7 +115,19 @@ export function chatMenuKeyboard(menu) {
 }
 
 // One running bot: receives via webhook (preferred) or getUpdates long-poll; only talks to paired chats.
-export function createBotChannel({ integration, api, bridge, log = console, webhookUrl = null, webhookSecret = null }) {
+// A voice message's type for the speech service: Telegram's voice is ogg/opus, Bale's may say opus.
+const VOICE_TYPES = { "audio/opus": "audio/ogg", "audio/x-opus+ogg": "audio/ogg", "audio/mp3": "audio/mpeg", "audio/m4a": "audio/mp4" };
+export function voiceType(media, path = "") {
+  const type = String(media?.mime_type || "").split(";")[0].trim().toLowerCase();
+  if (type) return VOICE_TYPES[type] || type;
+  return /\.mp3$/i.test(path) ? "audio/mpeg" : /\.(m4a|mp4)$/i.test(path) ? "audio/mp4" : /\.wav$/i.test(path) ? "audio/wav" : "audio/ogg";
+}
+// Telegram's getFile serves at most 20 MB; the speech service takes less (stt.mjs MAX_AUDIO_BYTES).
+const MAX_VOICE_BYTES = 15 * 1024 * 1024;
+
+// transcribe(bytes, type) → the words of a voice message (stt.mjs createTranscriber), or null when
+// this install has none: the speech service, not the agent's model, writes the voice down.
+export function createBotChannel({ integration, api, bridge, transcribe = null, log = console, webhookUrl = null, webhookSecret = null }) {
   const { id } = integration;
   let stopped = false;
   let controller = null;
@@ -502,16 +514,50 @@ export function createBotChannel({ integration, api, bridge, log = console, webh
 
       if (choice && (await bridge.answer(id, from, Number(choice[1]) - 1, null, { senderId }))) return;
 
+      // A voice (or an audio file) is written down by the speech service, shown back to the sender
+      // as a reply to it, and reaches the agent as the words that were said.
+      let heard = "";
+      const voice = message.voice || message.audio || null;
+      if (voice) {
+        const reply = { reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true } };
+        if (!transcribe) {
+          if (!text) {
+            await sendText(from, say("🎙 تبدیل وویس به متن روی این نصب راه نیفتاده؛ لطفاً بنویس.", "🎙 Voice to text is not set up here; please type it."), reply).catch(() => {});
+            return;
+          }
+        } else if (Number(voice.file_size) > MAX_VOICE_BYTES) {
+          await sendText(from, say("🎙 این وویس برای تبدیل به متن خیلی بلند است؛ کوتاه‌تر بفرست.", "🎙 This voice message is too long to transcribe; send a shorter one."), reply).catch(() => {});
+          if (!text) return;
+        } else {
+          await api.call("sendChatAction", { chat_id: from, action: "typing" }).catch(() => {});
+          try {
+            const file = await api.downloadFile(voice.file_id);
+            heard = String((await transcribe(file.data, voiceType(voice, file.path))) || "").trim();
+          } catch (error) {
+            // The message is the speech service's Persian line; never the clip or the key.
+            log.warn?.(`[${integration.kind}] voice not transcribed: ${error?.status || error?.name || "error"}`);
+            await sendText(from, `🎙 ${error?.status ? error.message : say("وویس را نتوانستم به متن تبدیل کنم؛ دوباره بفرست یا بنویس.", "Could not transcribe the voice message; send it again or type it.")}`, reply).catch(() => {});
+            if (!text) return;
+          }
+          if (!heard && !text) {
+            await sendText(from, say("🎙 در این وویس حرفی نشنیدم.", "🎙 I heard nothing in this voice message."), reply).catch(() => {});
+            return;
+          }
+          if (heard) await sendText(from, `🎙 ${heard}`, reply).catch(() => {});
+        }
+      }
+
       const images = [];
       const photo = message.photo?.at(-1);
       if (photo) {
         const file = await api.downloadFile(photo.file_id).catch(() => null);
         if (file) images.push({ mimeType: "image/jpeg", data: file.data.toString("base64") });
       }
-      if (!text && !images.length) return;
+      const said = [text, heard ? `🎙 (وویس، تبدیل‌شده به متن) ${heard}` : ""].filter(Boolean).join("\n\n");
+      if (!said && !images.length) return;
       await api.call("sendChatAction", { chat_id: from, action: "typing" }).catch(() => {});
       await bridge.receive(id, from, {
-        text: text || "این تصویر را ببین.", images, title: message.chat.title || message.chat.first_name,
+        text: said || "این تصویر را ببین.", images, title: message.chat.title || message.chat.first_name,
         // Who wrote it, and whether it is someone else's message passed on (manager.mjs ownerWroteIt).
         senderId: message.from?.id ?? null,
         // An inline bot's result (via_bot) was written by that bot, not by the sender.
