@@ -6,6 +6,7 @@ import { inertText, maskText } from "./redact.mjs";
 import { fileMeta, forEngine, isInline, keepOnDisk, mergeMessages, toSdkMessage } from "./attachments.mjs";
 import { ASK_TOOL } from "./asks.mjs";
 import { rootCallerOf } from "./agents/profiles.mjs";
+import { returnFromArchive } from "./idle-archive.mjs";
 import { explainEgress } from "./egress-down.mjs";
 import { colleagueCaller } from "./colleague-access.mjs";
 import { UPGRADE_TOOL, upgradeNote } from "./model-upgrade.mjs";
@@ -1141,6 +1142,8 @@ export function createRunner({
   // resume prompt, not the request it continues).
   // raw: the message without a system lead note (a plan-limit rerun), for a later card or kept copy.
   function startRun(chatId, message, queue = [], { keptId = null, ids = [], turnText = null, fallback = false, raw = null, limitMove = false } = {}) {
+    // Before the run is recorded: still archived, the worktree release would stop it (index.mjs).
+    returnFromArchive(store, chatId);
     const runId = store.startRun(chatId);
     const chat = store.getChat(chatId);
     const text = turnText ?? (typeof message === "string" ? message : message?.text || "");

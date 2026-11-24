@@ -16,3 +16,17 @@ export function archiveIdleChats({ store, idleMs, isBusy = () => false, now = Da
   }
   return archived;
 }
+
+// Work that starts by itself in an archived chat (a `later` wake, a delegated result coming back,
+// a scheduled follow-up) brings the chat out of the archive, so its result shows in the list
+// instead of an unread badge the owner never sees under «بیشتر» (owner 2026-11-24). Only the
+// owner's own top-level chats: a job's hidden chat, a peer's or a person's chat, a side chat or a
+// subtask stays where it is. True when the chat came back.
+export function returnFromArchive(store, chatId) {
+  const chat = store.getChat(chatId);
+  if (!chat?.archived || (chat.caller || "owner") !== "owner") return false;
+  if (chat.job_id || chat.parent_chat_id || chat.side_of || chat.sim || chat.person_id) return false;
+  store.updateChat(chat.id, { archived: false });
+  store.appendEvent(chat.id, null, "note", { text: "کار تازه‌ای در این گفتگو شروع شد؛ از بایگانی بیرون آمد." });
+  return true;
+}
