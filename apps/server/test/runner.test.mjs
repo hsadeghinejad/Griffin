@@ -885,3 +885,46 @@ test("a profile change remakes the kept agent on the next message (its new tools
   store.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("a cached agent whose working folder was released is made again (its options put the folder back)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-gone-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const tree = path.join(dir, "wt");
+  const sends = [];
+  const made = [];
+  let optionCalls = 0;
+  const sdk = {
+    async create(options) {
+      made.push(["create", options.cwd]);
+      return makeAgent("agent-1", { sends });
+    },
+    async resume(id, options) {
+      made.push(["resume", id, options.cwd]);
+      return makeAgent(id, { sends });
+    },
+  };
+  // agentOptions stands in for index.mjs: it (re)creates the chat's worktree before the run.
+  const agentOptions = async () => {
+    optionCalls += 1;
+    fs.mkdirSync(tree, { recursive: true });
+    return { cwd: tree };
+  };
+  const runner = createRunner({ store, sdk, agentOptions, log: { error() {} } });
+  const chat = store.createChat({ title: "t" });
+  const turn = async (text) => {
+    const { runId } = await runner.send(chat.id, { text });
+    await until(() => store.eventsAfter(chat.id).some((e) => e.type === "run.finished" && e.runId === runId));
+  };
+
+  await turn("اول");
+  await turn("دوم");
+  assert.equal(optionCalls, 1, "the folder is there: the cached agent is used");
+
+  // Archive / idle release removes the worktree; the agent stays cached with its path.
+  fs.rmSync(tree, { recursive: true, force: true });
+  await turn("بعد از بایگانی");
+  assert.equal(optionCalls, 2, "the agent is made again, so the worktree comes back first");
+  assert.deepEqual(made, [["create", tree], ["resume", "agent-1", tree]], "same session, resumed");
+  assert.ok(fs.existsSync(tree));
+  assert.equal(sends.length, 3);
+});
