@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import { genv } from "./env.mjs";
 import { eventsFromUpdate } from "./updates.mjs";
 import { FOLLOW_THROUGH_NUDGE, leavesWorkOpen } from "./follow-through.mjs";
@@ -172,6 +173,8 @@ export function createRunner({
   // When true, the run is deliberately parked (waiting for an answer to an open question), so
   // silence is expected and sweepStale must leave it alone.
   isBlocked = () => false,
+  // Whether a cached agent's working folder is still there (agentFor below).
+  dirExists = fs.existsSync,
   // Pause between two chats resumed after a boot (one at a time, not a burst on the engines).
   resumeGapMs = RESUME_GAP_MS,
   // annotate(chatId) -> a line the model reads before this message (not shown as the message):
@@ -742,6 +745,21 @@ export function createRunner({
     const chat = store.getChat(chatId);
     return bgAgents.get(chatId) || (chat?.agent_id ? agents.get(agentKey(chat, chat.agent_id)) : null) || null;
   };
+  // The folder each agent was made in (its options.cwd). A chat's worktree is released when it is
+  // archived or idle (idle-archive.mjs) while its agent stays cached here with that path: the next
+  // turn spawned Claude Code in a folder that no longer existed, and the spawn's ENOENT came back
+  // as «native binary … exists but failed to launch» (2026-11-25, a `later` wake in a chat back from
+  // the archive). Such an agent is made again, so agentOptions puts the worktree back first.
+  // A host run's folder is the host's (host-spawn.mjs), not checked here.
+  const workDirOf = new WeakMap();
+  const remember = (agent, options) => {
+    if (agent && typeof agent === "object" && options?.cwd && !options.onHost) workDirOf.set(agent, options.cwd);
+    return agent;
+  };
+  const dirGone = (agent) => {
+    const dir = workDirOf.get(agent);
+    return Boolean(dir) && !dirExists(dir);
+  };
   const evict = (chat, agentId) => {
     const old = agents.get(agentKey(chat, agentId));
     agents.delete(agentKey(chat, agentId));
@@ -757,7 +775,7 @@ export function createRunner({
     store.setAgentId(chat.id, null);
     const options = await agentOptions({ ...chat, agent_id: null });
     const provider = sdkFor(chat);
-    const agent = await withRetry(() => provider.create(options));
+    const agent = remember(await withRetry(() => provider.create(options)), options);
     madeBy.set(agent, provider);
     placedAs.set(agent, placement(chat));
     agents.set(agentKey(chat, agent.agentId), agent);
@@ -772,14 +790,16 @@ export function createRunner({
     const cached = chat.agent_id ? agents.get(agentKey(chat, chat.agent_id)) : null;
     // An agent keeps the options it was made with: one made for the other side (host / container,
     // the chat's menu or config CLAUDE_HOST) is replaced, the session resumes on the new side.
-    if (cached && madeBy.get(cached) === sdkFor(chat) && placedAs.get(cached) === placement(chat)) return cached;
+    // Nor one whose working folder is gone (workDirOf above).
+    if (cached && madeBy.get(cached) === sdkFor(chat) && placedAs.get(cached) === placement(chat) && !dirGone(cached)) return cached;
     if (cached) evict(chat, chat.agent_id);
     const options = await agentOptions(chat);
     const provider = sdkFor(chat);
     try {
-      const agent = chat.agent_id
-        ? await withRetry(() => provider.resume(chat.agent_id, options))
-        : await withRetry(() => provider.create(options));
+      const agent = remember(
+        chat.agent_id ? await withRetry(() => provider.resume(chat.agent_id, options)) : await withRetry(() => provider.create(options)),
+        options,
+      );
       madeBy.set(agent, provider);
       placedAs.set(agent, placement(chat));
       agents.set(agentKey(chat, agent.agentId), agent);
