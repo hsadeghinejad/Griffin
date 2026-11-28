@@ -1205,8 +1205,9 @@ html:not([data-look="karsara"]) .g-repo-top:has([data-state="open"]) {
 
 /* Every text box whose direction follows its content (dir="auto": titles, names, notes) aligns to its
    own direction: Persian right, English left (owner 2026-10-25). Unlayered, so it wins over a
-   utility's text-left; code keeps its own alignment. */
-[dir="auto"]:not(pre, code, kbd) {
+   utility's text-left; code keeps its own alignment. auto-dir.js turns their dir into rtl/ltr and marks
+   them data-auto-dir, so the mark keeps this rule. */
+:is([dir="auto"], [data-auto-dir]):not(pre, code, kbd) {
   text-align: start;
 }
 
