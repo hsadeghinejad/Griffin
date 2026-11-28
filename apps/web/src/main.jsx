@@ -14,8 +14,11 @@ import { BRAND, applyCachedBrand, loadBrand } from "./brand.js";
 import { startVersionWatch } from "./new-version.js";
 import { watchErrors } from "./feedback.js";
 import { watchStaleChunks } from "./stale-chunks.js";
+import { watchAutoDir } from "./auto-dir.js";
 
 watchStaleChunks();
+// dir="auto" anywhere on the page takes its side from textDir, not its first letter (auto-dir.js).
+watchAutoDir(document.body);
 
 applyDocumentLang();
 

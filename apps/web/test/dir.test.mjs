@@ -38,3 +38,14 @@ test("an ask card's Persian question that opens with an English name is rtl", ()
   assert.match(card, /dir=\{textDir\(args\.question\)\}/);
   assert.match(card, /dir=\{textDir\(args\.detail\)\}/);
 });
+
+test("dir=\"auto\" anywhere goes by textDir: a Persian line that opens with English is rtl; an empty box goes by its placeholder", async () => {
+  const { autoDirOf } = await import("../src/auto-dir.js");
+  assert.equal(autoDirOf("node_exporter را روی سه سرور نصب کنم؟"), "rtl");
+  assert.equal(autoDirOf("Failed to connect to api.example.com"), "ltr");
+  assert.equal(autoDirOf("", "توضیح یا گزینهٔ دیگر…"), "rtl");
+  assert.equal(autoDirOf("", ""), "auto");
+  assert.equal(autoDirOf("42"), "auto");
+  const main = readFileSync(new URL("../src/main.jsx", import.meta.url), "utf8");
+  assert.match(main, /watchAutoDir\(document\.body\)/);
+});
