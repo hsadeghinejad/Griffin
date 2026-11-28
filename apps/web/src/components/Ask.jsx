@@ -5,11 +5,14 @@ import { api, useRoute } from "../api.js";
 import { num, t } from "../i18n.js";
 import { holdReload } from "../new-version.js";
 import { isFallbackCard } from "../fallback.js";
+import { textDir } from "../dir.js";
 
 // Card for the agent's ask_owner tool. While the tool call waits, the owner answers here and the
 // run continues. If the run is already over, the same answer is sent as a follow-up message.
 // The home-page board passes chatId/askId itself: an answer with an id settles exactly that
 // question, and a 409 means it was answered elsewhere (no follow-up message, no duplicate run).
+// Every text here takes its side from textDir (dir.js), not dir="auto": a Persian question that opens
+// with an English name (node_exporter …) was laid out left to right.
 export function AskCard({ args = {}, result, isError, status, chatId: chatIdProp = null, askId: askIdProp = null, onDone = null }) {
   const routeChat = useRoute();
   const chatId = chatIdProp || routeChat;
@@ -60,10 +63,10 @@ export function AskCard({ args = {}, result, isError, status, chatId: chatIdProp
     <div className={`g-box my-2 rounded-lg border bg-card ${waiting && !closed ? "border-primary/60" : ""}`}>
       <div className="flex items-start gap-2 px-3 pt-2.5 text-sm">
         <CircleHelp className="g-ask-icon mt-0.5 size-4 shrink-0 text-primary" />
-        <p className="min-w-0 flex-1 font-medium" dir="auto">{args.question}</p>
+        <p className="min-w-0 flex-1 font-medium" dir={textDir(args.question)}>{args.question}</p>
       </div>
       {typeof args.detail === "string" && args.detail && !args.via ? (
-        <pre className="mx-3 mt-1.5 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 font-sans text-xs" dir="auto">{args.detail}</pre>
+        <pre className="mx-3 mt-1.5 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 font-sans text-xs" dir={textDir(args.detail)}>{args.detail}</pre>
       ) : typeof args.detail === "string" && args.detail ? (
         <details className="mx-3 mt-1.5 text-xs text-muted-foreground">
           <summary className="cursor-pointer select-none">{t("جزئیات فنی")}</summary>
@@ -85,7 +88,7 @@ export function AskCard({ args = {}, result, isError, status, chatId: chatIdProp
       ) : null}
 
       {answered ? (
-        <p className="flex items-center gap-2 px-3 pb-2.5 pt-1.5 text-sm text-muted-foreground" dir="auto">
+        <p className="flex items-center gap-2 px-3 pb-2.5 pt-1.5 text-sm text-muted-foreground" dir={textDir(answered.answer)}>
           <Check className="g-ask-done size-4 shrink-0 text-ok" />
           {answered.answer}
         </p>
@@ -119,7 +122,7 @@ export function AskCard({ args = {}, result, isError, status, chatId: chatIdProp
                       active ? "border-primary bg-primary/10 hover:bg-primary/15" : "hover:bg-muted/60"
                     }`}
                   >
-                    <span className="flex items-start gap-2 font-medium" dir="auto">
+                    <span className="flex items-start gap-2 font-medium" dir={textDir(option.label)}>
                       {/* Multi-select: a checkbox on every option, so it reads as "pick several" before the first tap. */}
                       {args.multiSelect ? (
                         <span className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border ${active ? "border-primary bg-primary text-primary-foreground" : ""}`}>
@@ -129,7 +132,7 @@ export function AskCard({ args = {}, result, isError, status, chatId: chatIdProp
                       <span className="min-w-0 flex-1">{option.label}</span>
                     </span>
                     {option.description ? (
-                      <span className="block text-xs text-muted-foreground" dir="auto">{option.description}</span>
+                      <span className="block text-xs text-muted-foreground" dir={textDir(option.description)}>{option.description}</span>
                     ) : null}
                   </button>
                 );

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { isRtlText, textDir } from "../src/dir.js";
 
 test("any Persian forces rtl even when the line starts with Latin", () => {
@@ -28,4 +29,12 @@ test("an English sentence that quotes Persian stays ltr; Persian full of English
   assert.equal(textDir("GitLab MR !54 merge شد"), "rtl");
   assert.equal(textDir("«روایت»"), "rtl");
   assert.equal(textDir("See [سند](https://example.com/docs) for details on the setup"), "ltr");
+});
+
+test("an ask card's Persian question that opens with an English name is rtl", () => {
+  const question = "node_exporter را روی سه سرور (web-1، web-2، db-1) نصب کنم؟ روی web-1 نام میرور pkg.example.com را پیدا نمی‌کند.";
+  assert.equal(textDir(question), "rtl");
+  const card = readFileSync(new URL("../src/components/Ask.jsx", import.meta.url), "utf8");
+  assert.match(card, /dir=\{textDir\(args\.question\)\}/);
+  assert.match(card, /dir=\{textDir\(args\.detail\)\}/);
 });
