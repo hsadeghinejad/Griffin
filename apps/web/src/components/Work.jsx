@@ -7,7 +7,7 @@ import { useFlag, useLook } from "../ui-prefs.js";
 import { useIsPhone } from "../mobile.js";
 import { groupLabel, groupNow, groupWork } from "../work-groups.js";
 import { CLEAN_SIDEBAR } from "../clean-flag.js"; // Shecan fork
-import { locale, t } from "../i18n.js";
+import { locale, num, t } from "../i18n.js";
 
 // Tools whose output is the answer itself; they stay visible outside the collapsed work log.
 // send_to_person: every message that reached a colleague keeps its «📤» card in sight; owner_task:
