@@ -89,5 +89,7 @@
   "سنجاق کردن": "Pin",
   "سنجاق کردن «{title}»": "Pin “{title}”",
   "کارم تمام شد: بایگانی «{title}»": "Done with it: archive “{title}”",
-  "گفتگوی بی‌نام": "Untitled chat"
+  "گفتگوی بی‌نام": "Untitled chat",
+  "نتیجه‌ها ({n})": "Results ({n})",
+  "آخرین اجرای این گفتگو با خطا تمام شد (خطای سرور یا پر شدن اکانت)": "The last run of this chat ended with an error (server error or account full)"
 }
