@@ -15,6 +15,7 @@ import { startVersionWatch } from "./new-version.js";
 import { watchErrors } from "./feedback.js";
 import { watchStaleChunks } from "./stale-chunks.js";
 import { watchAutoDir } from "./auto-dir.js";
+import { ASK_EVENT, catchAskLink } from "./ask-link.js";
 
 watchStaleChunks();
 // dir="auto" anywhere on the page takes its side from textDir, not its first letter (auto-dir.js).
@@ -23,7 +24,7 @@ watchAutoDir(document.body);
 applyDocumentLang();
 
 try {
-  document.documentElement.classList.toggle("dark", (localStorage.getItem("griffin.theme") || "dark") === "dark");
+  document.documentElement.classList.toggle("dark", (localStorage.getItem("griffin.theme") || localStorage.getItem("sokan.theme") || "dark") === "dark");
 } catch {
   // storage unavailable: keep the default dark theme
 }
@@ -37,12 +38,37 @@ window.addEventListener("hashchange", () => {
   if (shareToken() !== token || peerStatusToken() !== statusToken || guestToken() !== guest) window.location.reload();
 });
 
-// This page's errors, for "send feedback" (feedback.js).
+// The ticketing page was #/support before it became a module (#/m/tickets/tickets): old links and
+// bookmarks still land on it.
+const movedPage = () => {
+  if (window.location.hash === "#/support") window.location.replace("#/m/tickets/tickets");
+};
+movedPage();
+window.addEventListener("hashchange", movedPage);
+
+// «#/new?ask=<text>» (ask-link.js): the text waits in this tab for the new chat's box and the address
+// becomes «#/» before the app reads it (this listener is older than the router's), so a reload does not
+// fill the box again. Signed out, the text waits behind the sign-in form.
+const askLink = () => {
+  let storage = null;
+  try {
+    storage = window.sessionStorage;
+  } catch {
+    /* storage unavailable: the link still opens a new chat */
+  }
+  if (!catchAskLink(storage, window.location.hash)) return;
+  window.history.replaceState(window.history.state, "", "#/");
+  window.dispatchEvent(new Event(ASK_EVENT));
+};
+askLink();
+window.addEventListener("hashchange", askLink);
+
+// This page's errors, for «ارسال بازخورد» (feedback.js).
 watchErrors();
 // After an update an open tab finds out by itself and moves to the new version (new-version.js).
 startVersionWatch();
 // The service worker only shows Web Push notifications; registering it asks nothing — the permission
-// prompt comes from the tap in Settings → Notifications. A notification tap navigates an open tab.
+// prompt comes from the tap in Settings → اعلان‌ها. A notification tap navigates an open tab.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
   navigator.serviceWorker.addEventListener("message", (event) => {
@@ -53,7 +79,7 @@ if ("serviceWorker" in navigator) {
 // The assistant's name comes from the server: render with the last visit's at once, or on a first visit
 // once it is known (defaults on failure).
 const start = () => {
-  // Before sign-in the tab names the install: the product title on a Karsara-look install, else the assistant.
+  // Before sign-in the tab names the install: «کارسرا» on a Karsara-look install, else the assistant.
   document.title = BRAND.title;
   createRoot(document.getElementById("root")).render(
     <StrictMode>
