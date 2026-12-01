@@ -15,6 +15,7 @@ import { formatAnsweredAt, formatDuration, splitRun, toolProps, WorkLog } from "
 import { textDir } from "../dir.js";
 import { breakInlineLists, continueList } from "../lists.js";
 import { DirBlock } from "./DirBlock.jsx";
+import { CopyQuote } from "./CopyQuote.jsx";
 import { Dialog } from "radix-ui";
 import { filesLine, rewindChoices, textBackToBox } from "../rewind.js";
 import { AgentGlyph, EffortPicker, ModeToggle, ModelPicker, loadDoctor, useRunAccount } from "./Controls.jsx";
@@ -132,6 +133,8 @@ const controls = { code: { copy: true, download: false }, table: { copy: true, d
 // One array for every answer: Streamdown skips re-parsing only when shikiTheme is the same object,
 // so a fresh literal re-rendered every message's markdown on each streamed token.
 const shikiTheme = ["github-light", "github-dark"];
+// A quote in an answer gets its own copy button (one object, as above).
+const answerComponents = { blockquote: CopyQuote };
 // Streamdown's own buttons, in the page's language (one object, as above).
 const answerLabels = {
   close: t("بستن"),
@@ -1083,7 +1086,7 @@ function MarkdownText({ text, status, compact = false }) {
   const dir = chatDir(text);
   return (
     <div className={`sd-block ${compact ? "leading-7" : "g-answer leading-8"} [&_pre]:my-2`} dir={dir}>
-      <Streamdown dir={dir} BlockComponent={DirBlock} plugins={plugins} controls={controls} isAnimating={status?.type === "running"} shikiTheme={shikiTheme} translations={answerLabels}>
+      <Streamdown dir={dir} BlockComponent={DirBlock} plugins={plugins} controls={controls} components={answerComponents} isAnimating={status?.type === "running"} shikiTheme={shikiTheme} translations={answerLabels}>
         {breakInlineLists(text)}
       </Streamdown>
     </div>
