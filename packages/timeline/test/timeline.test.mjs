@@ -128,9 +128,10 @@ test("a suggestion's status change updates its card, in whichever run holds it",
     ev("run.started", {}, "b"),
     ev("chat.suggested", { id: "s2", title: "ب", tldr: "خ" }, "b"),
     ev("run.finished", { status: "finished" }, "b"),
-    ev("chat.suggestion.status", { id: "s1", status: "started" }, null),
+    ev("chat.suggestion.status", { id: "s1", status: "started", chatId: "c9" }, null),
   ]);
   assert.equal(t.messages[0].parts[0].status, "started");
+  assert.equal(t.messages[0].parts[0].chatId, "c9");
   assert.equal(t.messages[1].parts[0].status, "open");
 });
 

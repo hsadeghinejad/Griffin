@@ -24,12 +24,13 @@ const START_ERRORS = {
   "already started": t("این پیشنهاد قبلاً شروع شده"),
 };
 
-async function startSuggestion(id, after) {
+// Starts the chat where it is: the owner stays on the chat he is reading (owner 2026-12-01). The
+// card then offers «باز کردن چت»; from a list (sidebar, this chat's list) the toast carries it.
+async function startSuggestion(id, { after = null, toastOpen = false } = {}) {
   try {
     const chat = await suggestionStore.start(id);
-    if (chat?.id) {
-      navigate(chat.id);
-      after?.();
+    if (chat?.id && toastOpen) {
+      toast.success(t("چت شروع شد"), { action: { label: t("باز کردن چت"), onClick: () => { navigate(chat.id); after?.(); } } });
     }
   } catch (error) {
     // The card stays open: the owner sees why, can change the model and tap again.
@@ -120,13 +121,19 @@ function PromptBlock({ view, open, onToggle }) {
 /** A `suggestion` part in the thread: the agent proposes a separate chat for a side issue. A shared
  * (read-only) view shows the title and the line only: it has no access to the suggestions API. */
 export function SuggestionCard({ part, readOnly = false }) {
-  const { items, overrides, busy, loaded } = useSuggestions();
+  const { items, overrides, busy, loaded, chats } = useSuggestions();
   // The owner's own toggle; untouched, a short prompt is open and a long one takes one tap.
   const [expanded, setExpanded] = useState(undefined);
+  const item = items.find((s) => s?.id === part.id) || null;
+  const pending = loaded && !readOnly && !item && part.id && (part.status || "open") === "open" && !overrides[part.id];
   useEffect(() => {
     if (!loaded && !readOnly) suggestionStore.refresh();
   }, [loaded, readOnly]);
-  const view = suggestionView(part, overrides[part.id], items.find((s) => s?.id === part.id) || null);
+  // Proposed after the list was loaded (mid-run): fetch it now, not on the next page reload.
+  useEffect(() => {
+    if (pending) suggestionStore.ensure(part.id);
+  }, [pending, part.id]);
+  const view = suggestionView(part.id && chats[part.id] ? { ...part, chatId: chats[part.id] } : part, overrides[part.id], item);
   const open = expanded === undefined ? view.promptOpen : expanded;
   const working = Boolean(busy[part.id]);
   const live = view.status === "open" && !readOnly;
@@ -136,6 +143,11 @@ export function SuggestionCard({ part, readOnly = false }) {
         <MessageSquarePlus className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate text-sm font-medium" dir={textDir(view.title)}>{view.title}</span>
         {view.label ? <span className={`${tag} shrink-0`}>{view.label}</span> : null}
+        {view.chatId && !readOnly ? (
+          <button type="button" className={`${btn} shrink-0`} onClick={() => navigate(view.chatId)}>
+            {t("باز کردن چت")}
+          </button>
+        ) : null}
       </div>
       {view.tldr ? <p className="break-words text-[13px] leading-6 text-muted-foreground" dir="auto">{view.tldr}</p> : null}
       {live && view.prompt ? <SuggestionEdits id={part.id} view={view} disabled={working} /> : null}
@@ -197,7 +209,7 @@ function SuggestionItem({ item, working, onNavigate, onGo = null, inThread = fal
           {inThread && view.tldr ? <p className="line-clamp-2 text-xs text-muted-foreground" dir="auto">{view.tldr}</p> : null}
           {!inThread && item.fromChatTitle ? <p className="truncate text-xs text-muted-foreground" dir={textDir(item.fromChatTitle)}>{t("از: {title}", { title: item.fromChatTitle })}</p> : null}
         </div>
-        <button type="button" className={`${btn} shrink-0`} disabled={working || !canStartSuggestion(view)} onClick={() => startSuggestion(item.id, onNavigate)}>
+        <button type="button" className={`${btn} shrink-0`} disabled={working || !canStartSuggestion(view)} onClick={() => startSuggestion(item.id, { after: onNavigate, toastOpen: true })}>
           {t("شروع چت")}
         </button>
         <button type="button" className={`${textBtn} shrink-0`} disabled={working} onClick={() => dismissSuggestion(item.id)}>
