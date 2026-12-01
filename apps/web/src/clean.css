@@ -87,38 +87,7 @@
   color: var(--foreground);
 }
 
-/* The bell beside «+» (components/NotifyBell.jsx, owner 2026-11-19): its count, and the panel's tags and buttons. */
-.gc-bell[data-open] { background: var(--gc-active, var(--muted)); color: var(--foreground); }
-.gc-badge {
-  position: absolute; top: -3px; inset-inline-end: -4px;
-  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9999px;
-  display: grid; place-items: center;
-  background: #f97316; color: #fff; font-size: 11px; font-weight: 700; line-height: 1;
-  border: 2px solid var(--gc-side, var(--background));
-}
 @media (pointer: coarse) {
   .gc-top-buttons .gc-icon-btn { width: 44px; height: 44px; border-radius: 12px; }
   .gc-top-buttons .gc-icon-btn svg { width: 20px; height: 20px; }
-  .gc-badge { top: 3px; inset-inline-end: 1px; }
 }
-.gc-ntag { flex: none; border-radius: 6px; padding: 0 7px; font-size: 11px; background: var(--muted); color: var(--muted-foreground); }
-.gc-ntag-access { background: color-mix(in oklab, #f97316 15%, transparent); color: #c2560c; }
-.gc-ntag-approval { background: color-mix(in oklab, #ef4444 13%, transparent); color: #b42318; }
-.gc-ntag-question { background: color-mix(in oklab, #3b82f6 14%, transparent); color: #2457c5; }
-.dark .gc-ntag-access { color: #fdba74; }
-.dark .gc-ntag-approval { color: #fca5a5; }
-.dark .gc-ntag-question { color: #93c5fd; }
-.gc-nbtn {
-  display: inline-flex; align-items: center; gap: 5px;
-  min-height: 30px; padding: 0 11px; border-radius: 8px;
-  border: 1px solid var(--border); background: var(--card);
-  font-size: 12px; color: var(--foreground);
-}
-.gc-nbtn:hover { background: var(--muted); }
-.gc-nbtn:disabled { opacity: 0.5; }
-.gc-nbtn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
-.gc-nbtn-primary:hover { background: color-mix(in oklab, var(--primary) 88%, black); }
-.gc-nbtn-no { color: var(--bad); }
-.gc-nbtn-opt { border-radius: 9999px; }
-.gc-nbtn-opt[data-on] { border-color: var(--primary); background: color-mix(in oklab, var(--primary) 12%, transparent); }
-@media (pointer: coarse) { .gc-nbtn { min-height: 44px; padding: 0 15px; font-size: 13px; } }
