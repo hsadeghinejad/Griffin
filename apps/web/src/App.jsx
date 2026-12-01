@@ -57,7 +57,6 @@ import { resumePhone } from "./phone.js";
 import { useInbox } from "./inbox.js";
 import { hasBoard } from "./board.js";
 import { NeedsYou, TaskLists } from "./components/Board.jsx";
-import { CLEAN_SIDEBAR } from "./clean-flag.js"; // Shecan fork: the bell holds the home-page board
 import { UpdateNotice } from "./components/UpdateNotice.jsx";
 import { AnnouncementBar } from "./components/AnnouncementBar.jsx";
 import { NavRail, SectionsPalette } from "./components/SectionNav.jsx";
@@ -281,17 +280,12 @@ export default function App() {
   // «کارهای دستیار»: what waits for the owner and what runs, on the home page (Board.jsx).
   const inbox = useInbox();
   const onePlace = useFlag("onePlace");
-  // Shecan fork: the simple sidebar's bell (same test as Sidebar.jsx's `clean`) holds what waits for him.
-  const oneListOn = useFlag("oneList");
-  const bell = CLEAN_SIDEBAR && !karsara && !oneListOn;
   const telegramView = useFlag("telegramChat"); // «تلگرام مثل خود تلگرام»: #/telegram/<person> is the conversation
   const menuBadge = openSuggestionCount + inbox.count;
   const board = useMemo(
     // «هر چیز فقط یک جا» (flag onePlace): only what waits for him makes a board; runs and suggestions stay in the sidebar.
-    // Shecan fork (owner 2026-11-19): what waits for him lives under the bell at the top of the sidebar
-    // (NotifyBell.jsx), so the home page shows no board.
-    () => (!bell && !member && !chatId && (onePlace ? inbox.count > 0 : hasBoard(inbox, chats, openSuggestionCount)) ? { top: <NeedsYou inbox={inbox} />, bottom: <TaskLists chats={chats} inbox={inbox} />, count: inbox.count + (onePlace ? 0 : openSuggestionCount) } : null),
-    [bell, member, chatId, inbox, chats, openSuggestionCount, onePlace],
+    () => (!member && !chatId && (onePlace ? inbox.count > 0 : hasBoard(inbox, chats, openSuggestionCount)) ? { top: <NeedsYou inbox={inbox} />, bottom: <TaskLists chats={chats} inbox={inbox} />, count: inbox.count + (onePlace ? 0 : openSuggestionCount) } : null),
+    [member, chatId, inbox, chats, openSuggestionCount, onePlace],
   );
 
   // A sub-agent's chat is not in the sidebar (its parent shows it above the composer): the parent's
