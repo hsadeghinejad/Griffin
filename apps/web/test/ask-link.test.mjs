@@ -32,7 +32,8 @@ test("control characters go, line breaks stay; the text stops at the cap without
 test("caught once, taken once; a bare link or another hash leaves nothing waiting", () => {
   const storage = memoryStorage();
   assert.equal(catchAskLink(storage, "#/c/00000000-0000-0000-0000-000000000000"), false);
-  assert.equal(catchAskLink(storage, "#/new"), true, "the address still becomes #/");
+  assert.equal(catchAskLink(storage, "#/new"), false, "a bare #/new is the phone's compose screen: the address stays");
+  assert.equal(catchAskLink(storage, "#/new/"), false);
   assert.equal(storage.map.size, 0);
   assert.equal(catchAskLink(storage, link("وضعیت دیتابیس؟"), 1000), true);
   assert.equal(takeAskLink(storage, 2000), "وضعیت دیتابیس؟");
