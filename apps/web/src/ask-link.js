@@ -31,6 +31,9 @@ export function parseAskLink(hash) {
 export function catchAskLink(storage, hash, now = Date.now()) {
   const text = parseAskLink(hash);
   if (text == null) return false;
+  // A bare «#/new» is the phone's own compose screen (api.js, mobile.js COMPOSE_HASH): leave it alone, or the
+  // «new chat» button turns into «#/» (the list) at once and no chat can be started on a phone.
+  if (!/\?/.test(String(hash))) return false;
   try {
     if (text) storage?.setItem(KEY, JSON.stringify({ text, at: now }));
   } catch {
