@@ -45,6 +45,32 @@ test("start sends the shown prompt's hash plus the card's model and note", async
   assert.deepEqual(await store.start("s1"), { id: "new" });
   assert.deepEqual(calls.at(-1), ["/api/suggestions/s1/start", { promptSha: "h", model: "claude:haiku", note: "تند", notePosition: "after" }]);
   assert.equal(store.getState().overrides.s1, "started");
+  // No jump to the new chat: its id is kept so the card can offer «باز کردن چت».
+  assert.equal(store.getState().chats.s1, "new");
+  assert.equal(suggestionView({ id: "s1", chatId: "new" }, "started").chatId, "new");
+  assert.equal(suggestionView({ id: "s1", chatId: "new" }, undefined).chatId, "");
+});
+
+test("a suggestion proposed after the list loaded is fetched so its card can start", async () => {
+  let listed = [];
+  let fetches = 0;
+  const store = createSuggestionStore(async () => {
+    fetches++;
+    return { suggestions: listed };
+  });
+  await store.refresh();
+  assert.equal(store.getState().loaded, true);
+  // Mid-run the agent proposes s2; the server lists it only from the second fetch on.
+  listed = [{ id: "s2", prompt: "p", promptSha: "h", status: "open" }];
+  await store.ensure("s2", { wait: 1 });
+  assert.equal(fetches, 2);
+  assert.equal(canStartSuggestion(suggestionView({ id: "s2" }, undefined, store.getState().items[0])), true);
+  // Once per id: a re-render does not fetch again.
+  await store.ensure("s2", { wait: 1 });
+  assert.equal(fetches, 2);
+  // Slow to appear: retried, then given up.
+  await store.ensure("s3", { tries: 2, wait: 1 });
+  assert.equal(fetches, 4);
 });
 
 test("table of contents lists every chapter with its anchor", () => {

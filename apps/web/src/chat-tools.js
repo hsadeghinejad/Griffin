@@ -43,6 +43,8 @@ export function suggestionView(part, override, item) {
   return {
     status,
     label: SUGGESTION_LABELS[status] || null,
+    // The chat it started, when known (this tab started it, or the started event carried it).
+    chatId: status === "started" ? String(part?.chatId || item?.startedChatId || "") : "",
     title: String(part?.title || "").trim() || t("چت پیشنهادی"),
     tldr: String(part?.tldr || "").trim(),
     prompt,
@@ -106,8 +108,9 @@ export const suggestionPaths = {
  * (model, note) are kept here so every place that shows a suggestion shares one copy.
  */
 export function createSuggestionStore(api) {
-  let state = { items: [], overrides: {}, busy: {}, edits: {}, loaded: false };
+  let state = { items: [], overrides: {}, busy: {}, edits: {}, chats: {}, loaded: false };
   const listeners = new Set();
+  const ensuring = new Set();
   const set = (patch) => {
     state = { ...state, ...patch };
     for (const listener of listeners) listener();
@@ -139,15 +142,35 @@ export function createSuggestionStore(api) {
         set({ loaded: true });
       }
     },
+    /**
+     * A card for a suggestion this client has not listed yet (it was proposed mid-run, after the
+     * list was first loaded): load the list again, at most `tries` times per id, `wait` ms apart,
+     * so its prompt arrives and «شروع چت» works without a page reload.
+     */
+    async ensure(id, { tries = 3, wait = 1500 } = {}) {
+      if (!id || ensuring.has(id)) return;
+      ensuring.add(id);
+      for (let i = 0; i < tries; i++) {
+        if (i) await new Promise((resolve) => setTimeout(resolve, wait));
+        if (state.items.some((s) => s?.id === id)) return;
+        await this.refresh();
+      }
+    },
     setEdits(id, edits) {
       if (id) set({ edits: { ...state.edits, [id]: edits } });
     },
-    /** Resolves to the new chat. Sends the hash of the prompt this client holds; the server refuses another. */
+    /**
+     * Resolves to the new chat. Sends the hash of the prompt this client holds; the server refuses
+     * another. The new chat's id is kept (`chats`), so the card offers «باز کردن چت» instead of
+     * taking the owner away from the chat he is reading.
+     */
     async start(id) {
       const seen = state.items.find((s) => s?.id === id)?.promptSha;
       if (!seen) throw new Error("prompt not loaded");
       const result = await act(id, "started", suggestionPaths.start(id), suggestionStartBody(seen, state.edits[id]));
-      return result?.chat || null;
+      const chat = result?.chat || null;
+      if (chat?.id) set({ chats: { ...state.chats, [id]: chat.id } });
+      return chat;
     },
     async dismiss(id) {
       return Boolean(await act(id, "dismissed", suggestionPaths.dismiss(id)));

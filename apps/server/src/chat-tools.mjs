@@ -48,7 +48,8 @@ export function publicSuggestion(row) {
 export function settleSuggestion(store, id, status, startedChatId = null) {
   const row = store.settleSuggestion(id, status, startedChatId);
   if (row?.from_chat_id && store.getChat(row.from_chat_id)) {
-    store.appendEvent(row.from_chat_id, null, "chat.suggestion.status", { id: row.id, status });
+    // The new chat's id rides along, so the card can offer «باز کردن چت» after a reload too.
+    store.appendEvent(row.from_chat_id, null, "chat.suggestion.status", { id: row.id, status, ...(row.started_chat_id ? { chatId: row.started_chat_id } : {}) });
   }
   return row;
 }

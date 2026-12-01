@@ -18,7 +18,7 @@
 //   tool.done      { callId, name, args, result }
 //   chapter        { title, summary? }       a chapter marker (chat_chapter) -> part {type:"chapter"}
 //   chat.suggested { id, title, tldr }       a suggested new chat (chat_suggest) -> part {type:"suggestion"}
-//   chat.suggestion.status { id, status }    that suggestion was started | dismissed
+//   chat.suggestion.status { id, status, chatId? }  that suggestion was started (as chat chatId) | dismissed
 //   usage          { inputTokens, outputTokens, ... }
 //   run.started    { retry? }                 a «ارسال دوباره» of a kept message
 //   run.started    { movedFrom? }             { from }: answered by the engine the owner moved to at a plan limit
@@ -106,7 +106,7 @@ function reduceMessages(messages, event) {
   }
   // A suggestion is started or dismissed long after the run that made it: update its card
   // wherever it is, not in the latest run.
-  if (event.type === "chat.suggestion.status") return setSuggestionStatus(messages, data.id, data.status);
+  if (event.type === "chat.suggestion.status") return setSuggestionStatus(messages, data.id, data.status, data.chatId);
   const index = findRun(messages, event.runId);
   if (index < 0) return messages;
   const run = messages[index];
@@ -282,7 +282,7 @@ function reduceRun(run, event, data) {
   }
 }
 
-function setSuggestionStatus(messages, id, status) {
+function setSuggestionStatus(messages, id, status, chatId = null) {
   if (!id || !status) return messages;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
@@ -290,7 +290,7 @@ function setSuggestionStatus(messages, id, status) {
     const at = message.parts.findIndex((part) => part.type === "suggestion" && part.id === id);
     if (at < 0) continue;
     const parts = message.parts.slice();
-    parts[at] = { ...parts[at], status };
+    parts[at] = { ...parts[at], status, ...(chatId ? { chatId } : {}) };
     const copy = messages.slice();
     copy[i] = { ...message, parts };
     return copy;

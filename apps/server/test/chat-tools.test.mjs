@@ -96,8 +96,8 @@ test("start runs exactly the prompt the owner was shown, once, with the card's m
   assert.equal(created.repo, "app-repo");
   assert.deepEqual(sent.map((s) => [s.chatId, s.text]), [[chat.id, "تذکر مالک: عجله نکن\n\nمتن پرامپت"]]);
   assert.equal((await post(app, url, { promptSha: listed[0].promptSha })).status, 409, "a second start starts nothing");
-  // The suggesting chat's card follows.
-  assert.deepEqual(store.eventsAfter(from.id).at(-1).data, { id: row.id, status: "started" });
+  // The suggesting chat's card follows, with the new chat's id for «باز کردن چت».
+  assert.deepEqual(store.eventsAfter(from.id).at(-1).data, { id: row.id, status: "started", chatId: chat.id });
 });
 
 test("start keeps the suggested model when the card was not changed; «خودکار» clears it", async () => {
