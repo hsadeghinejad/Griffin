@@ -910,7 +910,7 @@ const switchKind = (id) => (claudeEndpoint(id) ? "claude-endpoint" : planAccount
 const switchSameKind = () => store.getKv("engine-switch-same-kind") === "1";
 function routedCandidates(chat) {
   const list = modelCandidates(chat);
-  if (consultOf(store, chat?.id) || !modelHold()) return list;
+  if (consultOf(store, chat?.id)) return list;
   const home = list.find((c) => accountEnabled(c.provider) && keyedAccount(c.provider));
   const byId = new Map(accounts().map((a) => [a.id, a]));
   // Background errands (a scheduled job, a summary, a subagent's own chat) do not burn a subscription
@@ -936,7 +936,7 @@ function isBackgroundChat(chat) {
 // for this chat by hand (model-policy.mjs). A consult asks for its model explicitly and keeps it.
 function modelCandidates(chat) {
   const list = rawModelCandidates(chat);
-  if (consultOf(store, chat?.id)) return list;
+  if (consultOf(store, chat?.id) || !modelHold()) return list;
   const ok = (chat?.id && store.getKv(heavyKey(chat.id))) || {};
   return list.map((c) => (plainClaude(c.provider) ? clampCandidate(c, ok) : c));
 }
