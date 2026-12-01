@@ -209,7 +209,7 @@ body {
 }
 
 /* A quote inside a quote is copied with its outer one: one button per quote block. */
-.sd-block .g-quote .g-quote .g-quote-copy {
+.sd-block .g-quote .g-quote .g-copy-btn {
   display: none;
 }
 
