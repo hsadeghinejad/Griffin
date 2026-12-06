@@ -2,7 +2,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { EventEmitter } from "node:events";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { DEFAULT_AGENT, SPECIALIST_AGENTS, registerAgent, specialistsOff, unregisterAgent } from "./agents/registry.mjs";
+import { AGENTS, DEFAULT_AGENT, SPECIALIST_AGENTS, registerAgent, specialistsOff, unregisterAgent } from "./agents/registry.mjs";
 import { seedProfilesFromRegistry, unique } from "./agents/profiles.mjs";
 import { BROWSER_TOOL_NAMES, MY_BROWSER_TOOL_NAMES } from "./browser-names.mjs";
 import { normalizeProvider } from "./providers/ids.mjs";
@@ -126,6 +126,16 @@ CREATE INDEX IF NOT EXISTS chat_refs_ref ON chat_refs(kind, ref);
 CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
+);
+-- A chat's folded timeline at one event (gzipped JSON), so opening it after a restart or an eviction reads one
+-- row and the few newer events, not its whole log (timeline-cache.mjs). "fold" names the folding code it came from.
+CREATE TABLE IF NOT EXISTS timeline_snaps (
+  chat_id TEXT PRIMARY KEY,
+  fold TEXT NOT NULL,
+  last_event_id INTEGER NOT NULL,
+  json_bytes INTEGER NOT NULL,
+  body BLOB NOT NULL,
+  at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY,
@@ -904,6 +914,10 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       return db.prepare("SELECT id, archived FROM chats WHERE repo IS NOT NULL").all().map((row) => ({ ...row }));
     },
 
+    listChatsWithTree() {
+      return db.prepare("SELECT id, repo, worktree_path FROM chats WHERE repo IS NOT NULL AND worktree_path IS NOT NULL").all().map((row) => ({ ...row }));
+    },
+
     // Live owner chats holding a worktree, with their own and their side chats' last activity (the
     // idle-archive sweep, idle-archive.mjs). Pinned chats are never candidates.
     listWorktreeChats() {
@@ -1356,6 +1370,21 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       bus.emit(`chat:${chatId}`, event);
       bus.emit("event", chatId, event);
       return event;
+    },
+
+    getTimelineSnap(chatId) {
+      return db.prepare("SELECT fold, last_event_id, json_bytes, body FROM timeline_snaps WHERE chat_id = ?").get(chatId) || null;
+    },
+    putTimelineSnap(chatId, { fold, lastEventId, jsonBytes, body }) {
+      db.prepare("INSERT OR REPLACE INTO timeline_snaps (chat_id, fold, last_event_id, json_bytes, body, at) VALUES (?, ?, ?, ?, ?, ?)").run(chatId, fold, lastEventId, jsonBytes, body, new Date().toISOString());
+    },
+    // One chat's snapshot, or all of them (a bulk rewrite of events names no chat).
+    deleteTimelineSnap(chatId = null) {
+      if (chatId) db.prepare("DELETE FROM timeline_snaps WHERE chat_id = ?").run(chatId);
+      else db.prepare("DELETE FROM timeline_snaps").run();
+    },
+    hasEvent(chatId, id) {
+      return Boolean(db.prepare("SELECT 1 AS x FROM events WHERE chat_id = ? AND id = ?").get(chatId, Number(id)));
     },
 
     eventsAfter(chatId, afterId = 0, limit = 5000) {
@@ -2441,6 +2470,20 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
           if (add.length) store.updateAgentProfile(griffin.id, { tools: [...griffin.tools, ...add] });
         }
         store.setKv("migr:browser-tools", "1");
+      }
+      // One-time: built-in agents written as «every platform tool» (registry tools: null — Iris,
+      // the platform agent) that a tools-only patch had turned into a frozen list get it back. The old
+      // updateAgentProfile dropped allPlatform on any tools patch (migr:mikrotik-api did exactly
+      // that to griffin), so every tool added later (chrome_*, browser_*, preview_*, kube_*…) never
+      // reached Iris (2026-12-02). The tools it had stay on as extras.
+      if (!store.getKv("migr:restore-all-platform")) {
+        for (const [id, def] of Object.entries(AGENTS)) {
+          if (def.custom || def.tools !== null) continue;
+          const profile = store.getAgentProfile(id);
+          if (!profile || profile.meta?.allPlatform) continue;
+          store.updateAgentProfile(id, { allPlatform: true, disabled: [] });
+        }
+        store.setKv("migr:restore-all-platform", "1");
       }
       return inserted;
     },
