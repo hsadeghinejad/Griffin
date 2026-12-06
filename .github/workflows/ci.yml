@@ -5,6 +5,8 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  # A run by hand (Actions tab or API): rebuilds and republishes the images of the chosen branch.
+  workflow_dispatch:
 
 permissions:
   contents: read
