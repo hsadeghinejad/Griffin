@@ -8,6 +8,10 @@
 [![Release](https://img.shields.io/github/v/release/paziresh24/Griffin?color=34d399)](https://github.com/paziresh24/Griffin/releases)
 [![Website](https://img.shields.io/badge/website-griffin.paziresh24.com-f0913f)](https://griffin.paziresh24.com/)
 
+> **Modified fork.** This repository is a modified version of [paziresh24/Griffin](https://github.com/paziresh24/Griffin),
+> maintained by Hamed Sadeghinejad. It carries its own changes on top of the upstream project and is
+> distributed under the same [Elastic License 2.0](LICENSE); upstream's copyright and licensing notices are unchanged.
+
 **A self-hosted shell for a small team of AI agents that work for you.** You make the agents — what
 each one is, what it may touch, who may ask it — and they answer from typed tools instead of from
 the model's memory. Use it as a personal assistant on Telegram, a research or writing helper, an
