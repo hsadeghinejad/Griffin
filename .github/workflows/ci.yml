@@ -45,9 +45,9 @@ jobs:
       matrix:
         include:
           - target: app
-            image: ghcr.io/paziresh24/griffin
+            image: ghcr.io/${{ github.repository_owner }}/griffin
           - target: broker
-            image: ghcr.io/paziresh24/griffin-broker
+            image: ghcr.io/${{ github.repository_owner }}/griffin-broker
     steps:
       - uses: actions/checkout@v4
       # /healthz and the in-app «new version» check compare this commit with GitHub's main.
@@ -63,7 +63,7 @@ jobs:
             type=sha,format=short
             type=semver,pattern={{version}}
           labels: |
-            org.opencontainers.image.source=https://github.com/paziresh24/Griffin
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.licenses=Elastic-2.0
       - uses: docker/build-push-action@v6
         with:

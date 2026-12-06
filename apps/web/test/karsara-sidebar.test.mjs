@@ -26,7 +26,8 @@ test("one Sidebar: the one list is a flag inside it, not a second sidebar", () =
   const app = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
   assert.doesNotMatch(app, /KarsaraSidebar/);
   const side = readFileSync(new URL("../src/components/Sidebar.jsx", import.meta.url), "utf8");
-  assert.match(side, /\{oneList \? \(\s*<OneList /);
+  // The fork puts its clean list first (`{clean && … ? <CleanList/> : oneList ? (`): the one list still sits inside Sidebar.
+  assert.match(side, /(\{|: )oneList \? \(\s*<OneList /);
   const one = readFileSync(new URL("../src/components/SidebarOneList.jsx", import.meta.url), "utf8");
   assert.match(one, /<PeerChats [^>]*\/>\s*<SidebarSuggestions [^>]*\/>/, "suggestions under the peers' fold");
   assert.doesNotMatch(one + side, /SidebarNotes/, "«یادآورها» is on the home page, not in the sidebar");
