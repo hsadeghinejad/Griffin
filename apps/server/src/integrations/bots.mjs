@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { markdownToPlain, markdownToTelegramHtml, splitMarkdown, withAgentFooter } from "./format.mjs";
 import { PERSONA } from "../persona.mjs";
 import { withoutInertMarks, withoutInertMarksIn } from "../redact.mjs";
+import { parseFiles } from "../attachments.mjs";
 
 // Telegram and Bale speak the same Bot API; only the base URL and formatting differ.
 export const BOT_KINDS = {
@@ -124,6 +125,8 @@ export function voiceType(media, path = "") {
 }
 // Telegram's getFile serves at most 20 MB; the speech service takes less (stt.mjs MAX_AUDIO_BYTES).
 const MAX_VOICE_BYTES = 15 * 1024 * 1024;
+// A document (Excel, PDF, zip…): Telegram's getFile limit.
+const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 
 // transcribe(bytes, type) → the words of a voice message (stt.mjs createTranscriber), or null when
 // this install has none: the speech service, not the agent's model, writes the voice down.
@@ -553,11 +556,38 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
         const file = await api.downloadFile(photo.file_id).catch(() => null);
         if (file) images.push({ mimeType: "image/jpeg", data: file.data.toString("base64") });
       }
+      // A document (an Excel, a PDF, a zip…) goes the way of a file in the web message box
+      // (attachments.mjs parseFiles): a PDF or text file inline, anything else saved under the chat
+      // and named to the agent by its path. It used to be dropped without a word.
+      const files = [];
+      const doc = message.document || null;
+      if (doc) {
+        const reply = { reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true } };
+        if (Number(doc.file_size) > MAX_DOCUMENT_BYTES) {
+          await sendText(from, say("📎 فایل بزرگ‌تر از ۲۰ مگابایت است؛ تلگرام اجازهٔ دریافتش را به ربات نمی‌دهد.", "📎 The file is over 20 MB; Telegram does not let a bot fetch it."), reply).catch(() => {});
+          if (!text) return;
+        } else {
+          try {
+            const file = await api.downloadFile(doc.file_id);
+            const name = doc.file_name || String(file.path || "").split("/").pop() || "file";
+            const parsed = parseFiles([{ name, mimeType: doc.mime_type || "application/octet-stream", data: file.data.toString("base64") }]);
+            if (parsed.error) {
+              await sendText(from, `📎 ${parsed.error}`, reply).catch(() => {});
+              if (!text) return;
+            } else files.push(...parsed.files);
+          } catch (error) {
+            log.warn?.(`[${integration.kind}] document not downloaded: ${error?.name || "error"}`);
+            await sendText(from, say("📎 فایل را نتوانستم دریافت کنم؛ دوباره بفرست.", "📎 Could not fetch the file; send it again."), reply).catch(() => {});
+            if (!text) return;
+          }
+        }
+      }
+
       const said = [text, heard ? `🎙 (وویس، تبدیل‌شده به متن) ${heard}` : ""].filter(Boolean).join("\n\n");
-      if (!said && !images.length) return;
+      if (!said && !images.length && !files.length) return;
       await api.call("sendChatAction", { chat_id: from, action: "typing" }).catch(() => {});
       await bridge.receive(id, from, {
-        text: said || "این تصویر را ببین.", images, title: message.chat.title || message.chat.first_name,
+        text: said || (files.length ? "این فایل را ببین." : "این تصویر را ببین."), images, files, title: message.chat.title || message.chat.first_name,
         // Who wrote it, and whether it is someone else's message passed on (manager.mjs ownerWroteIt).
         senderId: message.from?.id ?? null,
         // An inline bot's result (via_bot) was written by that bot, not by the sender.

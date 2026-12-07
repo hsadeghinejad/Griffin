@@ -674,7 +674,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     // Saved Messages and the bots: one owner chat per messenger chat.
     // senderId: who wrote it (a bot update's message.from.id); forwarded: it is someone else's
     // message passed on. Only the owner's own words reach the agent live (ownerWroteIt).
-    async receive(id, externalChat, { text, images = [], title = null, person = null, senderId = null, forwarded = false } = {}) {
+    async receive(id, externalChat, { text, images = [], files = [], title = null, person = null, senderId = null, forwarded = false } = {}) {
       const member = memberOf(store.getIntegration(id));
       if (member) return receiveForMember(id, externalChat, member, { text, images, title, senderId, forwarded });
       let chatId = store.linkedChat(id, externalChat);
@@ -709,13 +709,15 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       const ownerText = !forwarded && ownerWroteIt(store.getIntegration(id), externalChat, senderId);
       // The owner himself typed an exact approval word while this chat's plan card is open (config
       // PLAN_APPROVAL): it approves the plan instead of waiting in the queue behind it, as in Karsara.
-      if (ownerText && existing && (existing.caller || "owner") === "owner" && !images.length && asks?.approvePlanByText?.(chatId, text)) return { delivered: "tool" };
+      if (ownerText && existing && (existing.caller || "owner") === "owner" && !images.length && !files.length && asks?.approvePlanByText?.(chatId, text)) return { delivered: "tool" };
       try {
         // Someone else's words (a forward, a group member) carry who wrote them on the event, so the
         // trust checks that read events (knowledge-trust.mjs, owner-chat-tools.mjs) see them even in
         // one of his own chats he moved onto with /chats (db.mjs linkChat leaves that chat unmarked).
         const from = ownerText ? null : { kind: "telegram", name: forwarded ? "پیام بازارسال‌شده" : profile?.display_name || title || "تلگرام", ...(!forwarded && profile?.id && !ownMessengerChat(store, id, externalChat) ? { personId: profile.id } : {}) };
-        return await runner.send(chatId, { text, images, intent: runner.isActive(chatId) ? "queue" : "send", ownerText, ...(from ? { from } : {}) });
+        // Files (a bot's documents) only from the owner himself: someone else's file is never saved
+        // into his chat (a member's chat has no file route, receiveForMember).
+        return await runner.send(chatId, { text, images, ...(ownerText && files.length ? { files } : {}), intent: runner.isActive(chatId) ? "queue" : "send", ownerText, ...(from ? { from } : {}) });
       } catch (error) {
         await channels.get(id)?.deliver(externalChat, { text: `خطا: ${error.message}` });
         return null;
