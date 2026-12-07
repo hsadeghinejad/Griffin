@@ -69,3 +69,12 @@ test("a document from a chat that is not paired is never downloaded", async () =
   assert.equal(h.downloads().length, 0);
   assert.equal(h.received.length, 0);
 });
+
+test("the same update delivered twice (a webhook retry) reaches the agent once", async () => {
+  const h = harness();
+  const doc = { document: { file_id: "d6", file_name: "a.xlsx", mime_type: XLSX, file_size: 16 } };
+  await h.update(doc);
+  await h.update(doc);
+  assert.equal(h.received.length, 1);
+  assert.equal(h.downloads().length, 1);
+});
