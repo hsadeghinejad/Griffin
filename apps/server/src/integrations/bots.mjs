@@ -131,6 +131,7 @@ const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 // transcribe(bytes, type) → the words of a voice message (stt.mjs createTranscriber), or null when
 // this install has none: the speech service, not the agent's model, writes the voice down.
 export function createBotChannel({ integration, api, bridge, transcribe = null, log = console, webhookUrl = null, webhookSecret = null }) {
+  const seenUpdates = new Set();
   const { id } = integration;
   let stopped = false;
   let controller = null;
@@ -425,6 +426,13 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
       }
       const message = update.message || update.edited_message;
       if (!message) return;
+      // Telegram sends a webhook update again when the answer is slow (a document download): the
+      // same update_id is handled once, or every file would reach the agent twice.
+      if (update.update_id != null) {
+        if (seenUpdates.has(update.update_id)) return;
+        seenUpdates.add(update.update_id);
+        if (seenUpdates.size > 500) seenUpdates.delete(seenUpdates.values().next().value);
+      }
       const from = String(message.chat.id);
       const text = String(message.text || message.caption || "").trim();
       // The bot answers in the sender's Telegram language: Persian for fa, English otherwise.

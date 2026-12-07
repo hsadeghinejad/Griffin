@@ -33,6 +33,8 @@ function fakeBotApi() {
       return Response.json({ ok: true, result: queue.splice(0) });
     }
     if (method === "getMe") return Response.json({ ok: true, result: { username: "owner_test_bot", first_name: "Bot" } });
+    if (method === "getFile") return Response.json({ ok: true, result: { file_path: "documents/file_1.xlsx" } });
+    if (String(url).includes("/file/bot")) return new Response(Buffer.from("PK\x03\x04book", "latin1"));
     return Response.json({ ok: true, result: { message_id: 1 } });
   };
   let id = 0;
@@ -175,4 +177,15 @@ test("Saved Messages: the owner's own request is his, a forwarded one is not, an
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(received.length, 2, "our own answer's piece did not come back as a request");
   await channel.stop?.();
+});
+
+test("a workbook from the owner's paired private chat reaches the agent even without his connected account", async () => {
+  const { bot, seen, cleanup } = await setup({ account: false });
+  try {
+    bot.push(msg(OWNER, OWNER, undefined, { document: { file_id: "f1", file_name: "فایرا 14050908.xlsx", mime_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", file_size: 8 } }));
+    await until(() => seen.length === 1);
+    assert.match(seen[0].text, /فایرا 14050908\.xlsx/, "the agent is told the file by name");
+  } finally {
+    await cleanup();
+  }
 });

@@ -715,9 +715,11 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
         // trust checks that read events (knowledge-trust.mjs, owner-chat-tools.mjs) see them even in
         // one of his own chats he moved onto with /chats (db.mjs linkChat leaves that chat unmarked).
         const from = ownerText ? null : { kind: "telegram", name: forwarded ? "پیام بازارسال‌شده" : profile?.display_name || title || "تلگرام", ...(!forwarded && profile?.id && !ownMessengerChat(store, id, externalChat) ? { personId: profile.id } : {}) };
-        // Files (a bot's documents) only from the owner himself: someone else's file is never saved
-        // into his chat (a member's chat has no file route, receiveForMember).
-        return await runner.send(chatId, { text, images, ...(ownerText && files.length ? { files } : {}), intent: runner.isActive(chatId) ? "queue" : "send", ownerText, ...(from ? { from } : {}) });
+        // Files (a bot's documents) come with the message the way its words do: marked with who sent
+        // them (from) when they are not the owner's own. Only a paired chat's are ever downloaded
+        // (bots.mjs), and ownerText needs his connected account, so an owner without one still gets
+        // his workbook. A member's chat has no file route (receiveForMember).
+        return await runner.send(chatId, { text, images, ...(files.length ? { files } : {}), intent: runner.isActive(chatId) ? "queue" : "send", ownerText, ...(from ? { from } : {}) });
       } catch (error) {
         await channels.get(id)?.deliver(externalChat, { text: `خطا: ${error.message}` });
         return null;
