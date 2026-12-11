@@ -41,7 +41,8 @@ export function plantedGitConfig(listing) {
 function rawRun(args, { cwd, env, timeout, input }) {
   return new Promise((resolve, reject) => {
     const child = execFile("git", args, { cwd, env, timeout, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error) reject(Object.assign(new Error(String(stderr || error.message).trim().slice(-800)), { code: error.code }));
+      // The whole output rides along for callers that read more than the message (lfsError's trace).
+      if (error) reject(Object.assign(new Error(String(stderr || error.message).trim().slice(-800)), { code: error.code, stdout: String(stdout || ""), stderr: String(stderr || "") }));
       else resolve({ stdout: String(stdout), stderr: String(stderr) });
     });
     if (input != null) child.stdin.end(input);
@@ -132,14 +133,37 @@ export function parseLfsDryRun(out) {
   return objects;
 }
 
-/** git-lfs's error as the agent should read it: no credential in it, and a disabled LFS said plainly. */
-export function lfsError(message, secrets = [], lead = "the LFS upload failed, so nothing was pushed") {
-  let text = String(message || "git lfs failed");
-  for (const s of secrets.filter(Boolean)) text = text.split(s).join("***");
-  if (/LFS (is )?(not enabled|disabled)|lfs.*(not enabled|disabled)|\b501\b|Not Implemented/i.test(text)) {
-    return `Git LFS is not enabled on this GitLab project: enable Git LFS in the project's settings (Settings → General → Visibility, project features, permissions → Git Large File Storage), then push again. git-lfs said: ${text.slice(-400)}`;
+/** Text from git-lfs with every credential taken out: the token, its header, any Basic/Bearer value
+ *  (GitLab hands out its own in batch responses), Authorization/Private-Token headers and JSON fields. */
+export function redactLfs(text, secrets = []) {
+  let out = String(text || "");
+  for (const s of secrets.filter((x) => x && x.length >= 6)) out = out.split(s).join("***");
+  return out
+    .replace(/\b(Basic|Bearer|RemoteAuth|Token)\s+[A-Za-z0-9+/=._~:-]+/gi, "$1 ***")
+    .replace(/^([<>]?\s*(?:Authorization|Private-Token|Job-Token|X-Gitlab-[\w-]*Token)\s*:\s*).*$/gim, "$1***")
+    .replace(/("(?:Authorization|Private-Token|token|access_token)"\s*:\s*")[^"]*/gi, "$1***")
+    .replace(/glpat-[A-Za-z0-9_-]+/g, "glpat-***")
+    .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "***");
+}
+
+/**
+ * git-lfs's failure as the agent should read it: the HTTP status it got, GitLab's own message, and the
+ * last ~40 lines of the trace (GIT_TRACE + GIT_CURL_VERBOSE), all without a credential. A project
+ * with LFS off is said plainly.
+ */
+export function lfsError(error, secrets = [], lead = "the LFS upload failed, so nothing was pushed") {
+  const raw = typeof error === "string" ? error : `${error?.stdout || ""}\n${error?.stderr || ""}`.trim() || String(error?.message || "");
+  const text = redactLfs(raw || "git lfs failed", secrets);
+  const lines = text.split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim());
+  const statuses = [...text.matchAll(/^<\s*HTTP\/[\d.]+\s+(\d{3})|HTTP: (\d{3})/gm)].map((m) => Number(m[1] || m[2]));
+  const failed = statuses.filter((n) => n >= 400);
+  const status = failed.at(-1) ?? null;
+  const said = [...lines].reverse().find((l) => /"message"\s*:|\berror\b|Client error|Server error|fatal/i.test(l) && !/^\d\d:\d\d:\d\d\.\d+ trace/.test(l)) || lines.at(-1) || "";
+  const tail = lines.slice(-40).join("\n").slice(-6000);
+  if (/LFS (is )?(not enabled|disabled)|lfs.*(not enabled|disabled)|Not Implemented/i.test(text) || status === 501) {
+    return `Git LFS is not enabled on this GitLab project: enable Git LFS in the project's settings (Settings → General → Visibility, project features, permissions → Git Large File Storage), then push again.${status ? ` (HTTP ${status})` : ""} git-lfs said: ${said.slice(-300)}`;
   }
-  return `${lead}: ${text.slice(-600)}`;
+  return `${lead}${status ? ` (HTTP ${status})` : ""}: ${said.slice(-400)}${lines.length > 1 ? `\n--- git-lfs trace, last ${Math.min(40, lines.length)} lines, credentials removed ---\n${tail}` : ""}`;
 }
 
 export function createRepoTools({ vault, host = "", root = genv("REPOS_ROOT", "/workspace/repos"), git = run, fetchImpl = fetch, defaultPush = pushToDefault(), authorFix = authorFixOn(), lfsMaxBytes = LFS_MAX_BYTES() }) {
@@ -162,11 +186,43 @@ export function createRepoTools({ vault, host = "", root = genv("REPOS_ROOT", "/
       GIT_LFS_SKIP_SMUDGE: "1",
     };
   }
-  // The same env plus what git-lfs alone needs: no lock check (it asks the server per push and is not
-  // a rule of ours), and no attempt at a credential helper or prompt.
-  const withLfs = (base) => {
+  // The env git-lfs runs with. The token's header is scoped to the project's LFS API (…/info/lfs, also
+  // set as lfs.url so the two always agree) instead of the whole host: GitLab's batch response gives
+  // each upload/download its own Authorization header, and a host-wide extraHeader went out beside it
+  // on the PUT to …/gitlab-lfs/objects — two Authorization headers, HTTP 400 (2026-12-11, dorsa).
+  // No lock check (a server call per push, not a rule of ours), no credential helper or prompt, and
+  // with `trace` git-lfs's own trace for lfsError.
+  const LFS_TRACE = { GIT_TRACE: "1", GIT_CURL_VERBOSE: "1" };
+  const withLfs = (base, lfsUrl, { trace = false } = {}) => {
     const n = Number(base.GIT_CONFIG_COUNT);
-    return { ...base, GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: "lfs.locksverify", [`GIT_CONFIG_VALUE_${n}`]: "false", GIT_ASKPASS: "/bin/false" };
+    return {
+      ...base,
+      ...(lfsUrl ? { GIT_CONFIG_KEY_0: `http.${lfsUrl}.extraHeader` } : {}),
+      GIT_CONFIG_COUNT: String(n + (lfsUrl ? 2 : 1)),
+      [`GIT_CONFIG_KEY_${n}`]: "lfs.locksverify",
+      [`GIT_CONFIG_VALUE_${n}`]: "false",
+      ...(lfsUrl ? { [`GIT_CONFIG_KEY_${n + 1}`]: "lfs.url", [`GIT_CONFIG_VALUE_${n + 1}`]: lfsUrl } : {}),
+      GIT_ASKPASS: "/bin/false",
+      ...(trace ? LFS_TRACE : {}),
+    };
+  };
+  // The LFS API of the clone's origin: <origin>.git/info/lfs. The token only ever goes to this GitLab,
+  // so an http(s) origin elsewhere is refused; a local path (a test's bare repo) needs no header.
+  async function lfsUrlOf(cwd) {
+    const url = (await git(["remote", "get-url", "origin"], { cwd, env: process.env, timeout: 10_000 })).stdout.trim();
+    if (!/^https?:\/\//i.test(url)) return null;
+    if (!url.startsWith(`${HOST}/`) || /\s|@/.test(url)) throw new ToolInputError("origin is not a project of this install's GitLab; its LFS objects are not sent from here");
+    return `${url.replace(/\/+$/, "").replace(/(\.git)?$/, ".git")}/info/lfs`;
+  }
+  // What git-lfs printed for a person: its progress/summary lines, never the trace (whose lines may
+  // run on after a JSON body, so any line mentioning the trace is dropped). Nothing left: "".
+  const summaryOf = (out) => {
+    const lines = `${out.stdout}\n${out.stderr}`
+      .split(/[\r\n]+/)
+      .map((l) => l.trim())
+      .filter((l) => l && !/trace git-lfs:|^\d\d:\d\d:\d\d\.\d+ /.test(l) && !/^[<>{}*\["]/.test(l));
+    const progress = lines.filter((l) => /(Uploading|Downloading) LFS objects|Fetching|done\b/i.test(l));
+    return (progress.length ? progress : lines).slice(-3).join("\n").slice(-500);
   };
   const secretsOf = (base) => {
     const header = String(base.GIT_CONFIG_VALUE_0 || "");
@@ -187,7 +243,8 @@ export function createRepoTools({ vault, host = "", root = genv("REPOS_ROOT", "/
   // object is missing here, over the size cap, or the upload fails.
   async function lfsPush(cwd, ref, base) {
     if (!(await declaresLfs(cwd, ref))) return {};
-    const lfsEnv = withLfs(base);
+    const lfsUrl = await lfsUrlOf(cwd);
+    const lfsEnv = withLfs(base, lfsUrl);
     await git(["lfs", "version"], { cwd, env: lfsEnv, timeout: 20_000 }).catch(() => {
       throw new Error("this branch uses Git LFS but git-lfs is not installed in the broker; rebuild the broker image");
     });
@@ -210,25 +267,22 @@ export function createRepoTools({ vault, host = "", root = genv("REPOS_ROOT", "/
     }
     let out;
     try {
-      out = await git(["lfs", "push", "origin", ref], { cwd, env: lfsEnv, timeout: lfsTimeoutMs(bytes) });
+      out = await git(["lfs", "push", "origin", ref], { cwd, env: { ...lfsEnv, ...LFS_TRACE }, timeout: lfsTimeoutMs(bytes) });
     } catch (error) {
-      throw new Error(lfsError(error.message, secretsOf(base)));
+      throw new Error(lfsError(error, secretsOf(base)));
     }
-    const lines = `${out.stdout}\n${out.stderr}`.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean);
-    return { lfs: { objects: objects.length, bytes, size: mb(bytes), files: objects.slice(0, 20).map((o) => o.path), output: lines.slice(-3).join("\n").slice(-500) } };
+    return { lfs: { objects: objects.length, bytes, size: mb(bytes), files: objects.slice(0, 20).map((o) => o.path), output: summaryOf(out) } };
   }
 
   // `lfs: true` on clone/fetch: the LFS objects of the checked-out ref go into the clone's shared LFS
   // store (.git/lfs/objects), where every chat worktree's `git lfs checkout` finds them. The clone's
   // own files stay pointers, so it never looks modified to the git that has no LFS filter.
   async function lfsFetch(cwd, base) {
-    const lfsEnv = withLfs(base);
     try {
-      const out = await git(["lfs", "fetch", "origin"], { cwd, env: lfsEnv, timeout: 60 * 60_000 });
-      const lines = `${out.stdout}\n${out.stderr}`.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean);
-      return { lfs: { fetched: true, output: lines.slice(-3).join("\n").slice(-500), note: "objects are in the clone's LFS store; in a chat worktree `git lfs checkout` swaps the pointers for the files" } };
+      const out = await git(["lfs", "fetch", "origin"], { cwd, env: withLfs(base, await lfsUrlOf(cwd), { trace: true }), timeout: 60 * 60_000 });
+      return { lfs: { fetched: true, output: summaryOf(out), note: "objects are in the clone's LFS store; in a chat worktree `git lfs checkout` swaps the pointers for the files" } };
     } catch (error) {
-      return { lfs: { fetched: false, error: lfsError(error.message, secretsOf(base), "git lfs fetch failed") } };
+      return { lfs: { fetched: false, error: lfsError(error, secretsOf(base), "git lfs fetch failed") } };
     }
   }
   const repoDir = (repo) => {
