@@ -157,7 +157,11 @@ FROM ${NODE_ALPINE} AS broker
 # used for routers whose RouterOS API is off: their console is reached over Winbox itself.
 # git: clone/fetch/push of the repos chats work on (apps/broker/src/repos.mjs).
 # tini: reaps the orphaned git children (see the app stage).
-RUN apk add --no-cache age openssh-client python3 py3-pycryptodome py3-ecdsa git tini
+# git-lfs (3.x): git_push uploads a branch's LFS objects before the push (repos.mjs lfsPush). Only the
+# binary: Alpine's package writes filter.lfs.* into /etc/gitconfig, which is taken out again, so no
+# config anywhere runs an LFS filter here.
+RUN apk add --no-cache age openssh-client python3 py3-pycryptodome py3-ecdsa git tini "git-lfs~3" \
+  && (git config --system --remove-section filter.lfs 2>/dev/null || true)
 WORKDIR /app
 COPY apps/broker/src apps/broker/src
 COPY apps/broker/vendor apps/broker/vendor

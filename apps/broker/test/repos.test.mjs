@@ -184,3 +184,167 @@ test("the broker's git refuses a repo whose own config would run a program (core
   assert.equal(fs.existsSync(marker), false);
   assert.deepEqual(plantedGitConfig("local\tcore.hookspath\nlocal\tfilter.a.clean\nglobal\tfilter.lfs.clean"), ["filter.a.clean"]);
 });
+
+// --- Git LFS (2026-12-11: dorsapmis/dorsa refused a push with «LFS objects are missing»: the broker
+// ran `git push` alone and the repo's pre-push hook, which would upload them, never runs here).
+const OID_A = "a".repeat(64);
+const lfsRepo = ({ objectBytes = 5 } = {}) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-lfs-"));
+  const dir = path.join(root, "app");
+  fs.mkdirSync(path.join(dir, ".git", "lfs", "objects", "aa", "aa"), { recursive: true });
+  if (objectBytes != null) fs.writeFileSync(path.join(dir, ".git", "lfs", "objects", "aa", "aa", OID_A), Buffer.alloc(objectBytes));
+  return { root, dir };
+};
+const lfsGit = (calls, { declares = true, dryRun = `push ${OID_A} => graphify-out/graph.json\n`, lfsFails = null } = {}) => async (args, { cwd, env, timeout }) => {
+  calls.push({ args, env, timeout });
+  if (args[0] === "grep") return { stdout: declares ? "refs/heads/nova/ab12cd34:.gitattributes\n" : "", stderr: "" };
+  if (args[0] === "rev-parse" && args[1] === "--git-common-dir") return { stdout: ".git\n", stderr: "" };
+  if (args[0] === "lfs" && args[1] === "push" && args[2] === "--dry-run") return { stdout: dryRun, stderr: "" };
+  if (args[0] === "lfs" && args[1] === "push" && lfsFails) throw new Error(lfsFails);
+  if (args[0] === "lfs" && args[1] === "push") return { stdout: "", stderr: "Uploading LFS objects: 100% (1/1), 5 B | 0 B/s, done.\n" };
+  if (args[0] === "push") return { stdout: "", stderr: "remote: https://gitlab.example.com/g/app/-/merge_requests/new?x=1\n" };
+  return { stdout: "", stderr: "" };
+};
+const verbs = (calls) => calls.map((c) => c.args.slice(0, c.args[0] === "lfs" ? 3 : 1).join(" "));
+
+test("git_push uploads the branch's LFS objects first, with hooks off and the token only in env", async () => {
+  const { root } = lfsRepo();
+  const calls = [];
+  const tools = createRepoTools({ vault, host: "https://gitlab.example.com/", root, git: lfsGit(calls), authorFix: false });
+  const out = await tools.git_push.execute({ repo: "app", branch: "nova/ab12cd34" });
+  assert.equal(out.pushed, true);
+  assert.deepEqual(out.lfs.files, ["graphify-out/graph.json"]);
+  assert.equal(out.lfs.objects, 1);
+  assert.match(out.lfs.output, /Uploading LFS objects/);
+  const order = verbs(calls);
+  assert.ok(order.indexOf("lfs push origin") >= 0 && order.indexOf("lfs push origin") < order.indexOf("push"), `lfs push before git push: ${order.join(", ")}`);
+  const upload = calls.find((c) => c.args.join(" ") === "lfs push origin refs/heads/nova/ab12cd34");
+  assert.ok(upload, "the branch's objects, by its full ref");
+  const keys = Object.entries(upload.env).filter(([k]) => k.startsWith("GIT_CONFIG_KEY_")).map(([k, v]) => [v, upload.env[k.replace("KEY", "VALUE")]]);
+  assert.deepEqual(Object.fromEntries(keys)["core.hooksPath"], "/dev/null", "a planted pre-push hook never runs");
+  assert.equal(Object.fromEntries(keys)["http.https://gitlab.example.com/.extraHeader"], `Authorization: Basic ${Buffer.from("oauth2:tok-123").toString("base64")}`, "same credential as the push");
+  assert.ok(upload.timeout >= 10 * 60_000, "a long timeout for the upload");
+  assert.ok(calls.every((c) => !c.args.join(" ").includes("tok-123")), "never in argv");
+  // The push itself is unchanged.
+  assert.deepEqual(calls.at(-1).args, ["push", "--porcelain", "origin", "refs/heads/nova/ab12cd34:refs/heads/nova/ab12cd34"]);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("git_push: a failed LFS upload pushes nothing, and its error carries no credential", async () => {
+  const { root } = lfsRepo();
+  const b64 = Buffer.from("oauth2:tok-123").toString("base64");
+  for (const [said, expected] of [
+    [`batch request failed: Authorization: Basic ${b64} tok-123 rejected`, /LFS upload failed, so nothing was pushed/],
+    ["batch response: Git LFS is not enabled on this GitLab server", /enable Git LFS in the project's settings/],
+  ]) {
+    const calls = [];
+    const tools = createRepoTools({ vault, host: "https://gitlab.example.com/", root, git: lfsGit(calls, { lfsFails: said }), authorFix: false });
+    const error = await tools.git_push.execute({ repo: "app", branch: "nova/ab12cd34" }).then(() => null, (e) => e);
+    assert.match(error?.message || "", expected);
+    assert.ok(!error.message.includes("tok-123") && !error.message.includes(b64), "no token in the error");
+    assert.ok(!verbs(calls).includes("push"), "git push never ran");
+  }
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("git_push refuses an LFS object over the cap or missing here, before any upload", async () => {
+  const big = lfsRepo({ objectBytes: 2048 });
+  let calls = [];
+  let tools = createRepoTools({ vault, host: "https://gitlab.example.com/", root: big.root, git: lfsGit(calls), authorFix: false, lfsMaxBytes: 1024 });
+  await assert.rejects(tools.git_push.execute({ repo: "app", branch: "nova/ab12cd34" }), /graph\.json is .* over this install's LFS limit/);
+  assert.ok(!verbs(calls).includes("lfs push origin") && !verbs(calls).includes("push"));
+  const missing = lfsRepo({ objectBytes: null });
+  calls = [];
+  tools = createRepoTools({ vault, host: "https://gitlab.example.com/", root: missing.root, git: lfsGit(calls), authorFix: false });
+  await assert.rejects(tools.git_push.execute({ repo: "app", branch: "nova/ab12cd34" }), /not in this clone's LFS store/);
+  assert.ok(!verbs(calls).includes("push"));
+  for (const r of [big, missing]) fs.rmSync(r.root, { recursive: true, force: true });
+});
+
+test("git_push on a repo without LFS runs no git-lfs at all; nothing new to upload pushes as before", async () => {
+  const { root } = lfsRepo();
+  let calls = [];
+  await createRepoTools({ vault, host: "https://gitlab.example.com/", root, git: lfsGit(calls, { declares: false }), authorFix: false }).git_push.execute({ repo: "app", branch: "nova/ab12cd34" });
+  assert.deepEqual(verbs(calls), ["grep", "push"]);
+  calls = [];
+  const out = await createRepoTools({ vault, host: "https://gitlab.example.com/", root, git: lfsGit(calls, { dryRun: "" }), authorFix: false }).git_push.execute({ repo: "app", branch: "nova/ab12cd34" });
+  assert.equal(out.lfs, undefined);
+  assert.ok(!verbs(calls).includes("lfs push origin"));
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("clone and fetch keep LFS pointers; lfs:true downloads the objects into the store, never the checkout", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-lfs-clone-"));
+  fs.mkdirSync(path.join(root, "app", ".git"), { recursive: true });
+  const calls = [];
+  const git = async (args, { env }) => {
+    calls.push({ args, env });
+    return { stdout: "main\n", stderr: "" };
+  };
+  const tools = createRepoTools({ vault, host: "https://gitlab.example.com/", root, git });
+  await tools.git_clone.execute({ project: "g/new" });
+  assert.equal(calls.find((c) => c.args[0] === "clone").env.GIT_LFS_SKIP_SMUDGE, "1");
+  assert.ok(!calls.some((c) => c.args[0] === "lfs"), "no LFS download unless asked");
+  const fetched = await tools.git_fetch.execute({ repo: "app", lfs: true });
+  assert.equal(fetched.lfs.fetched, true);
+  const lfsCall = calls.find((c) => c.args[0] === "lfs");
+  assert.deepEqual(lfsCall.args, ["lfs", "fetch", "origin"], "objects only: the clone's files stay pointers");
+  assert.equal(lfsCall.env.GIT_CONFIG_VALUE_2, "/dev/null");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("the broker's git still refuses a repo whose own config sets filter.lfs.*", async () => {
+  assert.deepEqual(plantedGitConfig("local\tfilter.lfs.clean\nlocal\tfilter.lfs.smudge\nlocal\tfilter.lfs.process\nworktree\tfilter.lfs.clean\nglobal\tfilter.lfs.clean\ncommand\tfilter.lfs.clean"), [
+    "filter.lfs.clean", "filter.lfs.smudge", "filter.lfs.process", "filter.lfs.clean",
+  ]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "broker-planted-lfs-"));
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["config", "filter.lfs.process", "git-lfs filter-process"], { cwd: dir });
+  await assert.rejects(runGit(["lfs", "push", "origin", "HEAD"], { cwd: dir, env: process.env, timeout: 20_000 }), /filter\.lfs\.process/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// A real git-lfs against a local bare origin (git-lfs serves file:// remotes itself): the object
+// reaches origin's LFS store, the pointer is pushed, the repo's config never gets an LFS filter.
+const hasLfs = (() => {
+  try {
+    execFileSync("git", ["lfs", "version"], { stdio: "pipe" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+test("git_push with a real git-lfs: the object lands in origin's LFS store before the branch", { skip: !hasLfs && "git-lfs is not installed" }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-lfs-real-"));
+  const id = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  const sh = (cwd, ...a) => String(execFileSync("git", a, { cwd, stdio: "pipe", env: id }));
+  sh(root, "init", "-q", "--bare", "-b", "main", "origin.git");
+  sh(root, "clone", "-q", "origin.git", "app");
+  const app = path.join(root, "app");
+  sh(app, "commit", "-q", "--allow-empty", "-m", "base");
+  sh(app, "push", "-q", "origin", "HEAD:main");
+  sh(app, "checkout", "-q", "-b", "nova/ab12cd34");
+  fs.writeFileSync(path.join(app, ".gitattributes"), "big.bin filter=lfs diff=lfs merge=lfs -text\n");
+  const content = Buffer.alloc(5 * 1024 * 1024, 7);
+  fs.writeFileSync(path.join(app, "big.bin"), content);
+  // How an agent commits an LFS file: the clean filter only on that one command.
+  sh(app, "-c", "filter.lfs.clean=git-lfs clean -- %f", "-c", "filter.lfs.required=true", "add", ".gitattributes", "big.bin");
+  sh(app, "commit", "-q", "-m", "big file");
+  assert.match(sh(app, "show", "HEAD:big.bin"), /^version https:\/\/git-lfs/);
+  const oid = (await import("node:crypto")).createHash("sha256").update(content).digest("hex");
+
+  const tools = createRepoTools({ vault, host: "https://gitlab.example.com/", root, authorFix: false });
+  const out = await tools.git_push.execute({ repo: "app", branch: "nova/ab12cd34" });
+  assert.equal(out.lfs.objects, 1);
+  assert.ok(fs.existsSync(path.join(root, "origin.git", "lfs", "objects", oid.slice(0, 2), oid.slice(2, 4), oid)), "the object is on origin");
+  assert.match(sh(path.join(root, "origin.git"), "show", "nova/ab12cd34:big.bin"), new RegExp(oid));
+  const filters = (() => {
+    try {
+      return sh(app, "config", "--local", "--get-regexp", "^filter\\.");
+    } catch {
+      return ""; // exit 1: no such key
+    }
+  })();
+  assert.equal(filters.trim(), "", "no LFS filter written to the repo");
+  fs.rmSync(root, { recursive: true, force: true });
+});
