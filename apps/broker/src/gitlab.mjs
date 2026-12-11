@@ -618,6 +618,85 @@ export function createGitlabTools({ vault, fetchImpl = fetch, canMutate = () => 
       },
     },
 
+    // A new project in a group (never a personal namespace: the bot's own projects would be its to
+    // delete). Private or internal only — making code public is a person's decision. An existing
+    // project at that path is returned as it is, never touched. The app asks the owner first (guard.mjs).
+    gitlab_create_project: {
+      description:
+        "Create a new GitLab project inside a group (group or group/subgroup path). Private by default (internal allowed, never public); starts with a README on its default branch unless initializeWithReadme is false. If a project already exists at that path it is returned unchanged. Needs the owner's approval, which the app asks for itself. The token's user must be allowed to create projects in that group.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          namespace: { type: "string", minLength: 1, maxLength: 255, pattern: "^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$", description: "full path of the group, e.g. dorsapmis or pinor/core" },
+          name: { type: "string", minLength: 1, maxLength: 255 },
+          path: { type: "string", minLength: 1, maxLength: 255, pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]*$", description: "URL slug; defaults to the name in lower case with dashes" },
+          description: { type: "string", maxLength: 2000 },
+          visibility: { type: "string", enum: ["private", "internal"], description: "default private" },
+          initializeWithReadme: { type: "boolean", description: "default true" },
+          defaultBranch: { type: "string", maxLength: 100, pattern: "^[A-Za-z0-9._/-]+$", description: "default: the instance's (usually main)" },
+        },
+        required: ["namespace", "name"],
+        additionalProperties: false,
+      },
+      async execute(args) {
+        if (!canMutate()) throw new ToolInputError("GitLab changes are not enabled for this caller");
+        const namespace = String(args.namespace || "").replace(/^\/+|\/+$/g, "");
+        if (!/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/.test(namespace) || namespace.split("/").some((s) => s === "." || s === "..")) {
+          throw new ToolInputError("namespace must be a group path like group or group/subgroup");
+        }
+        const name = String(args.name || "").trim();
+        if (!name) throw new ToolInputError("name is required");
+        // A given path is taken as it is (and refused if invalid); one made from the name is slugged.
+        const slug = args.path
+          ? String(args.path).trim()
+          : name
+              .toLowerCase()
+              .replace(/[^a-z0-9_.-]+/g, "-")
+              .replace(/^[-_.]+|[-_.]+$/g, "")
+              .slice(0, 255);
+        if (!slug || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(slug) || /[-_.]$/.test(slug) || /\.(git|atom)$/i.test(slug)) {
+          throw new ToolInputError("path must start with a letter or digit, use letters, digits, - _ . only, and not end in - _ . .git or .atom");
+        }
+        const visibility = args.visibility || "private";
+        if (!["private", "internal"].includes(visibility)) throw new ToolInputError("visibility must be private or internal; a public project is the owner's own decision");
+
+        let group;
+        try {
+          group = (await api(`/groups/${encodeURIComponent(namespace)}`)).body;
+        } catch (error) {
+          if (error.status === 404) throw new ToolInputError(`no GitLab group "${namespace}" that this token can see; projects are only created inside a group`);
+          throw error;
+        }
+        const full = `${group.full_path || namespace}/${slug}`;
+        try {
+          const existing = (await api(`/projects/${encodeURIComponent(full)}`)).body;
+          if (existing?.id) return { project: existing.path_with_namespace, id: existing.id, webUrl: existing.web_url, httpUrl: existing.http_url_to_repo, defaultBranch: existing.default_branch || null, visibility: existing.visibility, created: false, existing: true, source: "gitlab api" };
+        } catch (error) {
+          if (error.status !== 404) throw error;
+        }
+        let body;
+        try {
+          ({ body } = await api("/projects", {
+            method: "POST",
+            json: {
+              name,
+              path: slug,
+              namespace_id: group.id,
+              visibility,
+              initialize_with_readme: args.initializeWithReadme !== false,
+              ...(args.description ? { description: String(args.description) } : {}),
+              ...(args.defaultBranch ? { default_branch: String(args.defaultBranch) } : {}),
+            },
+          }));
+        } catch (error) {
+          if (error.status === 400 && /has already been taken/i.test(error.body || "")) throw new ToolInputError(`${full}: that name or path is already taken in ${namespace}`);
+          if (error.status === 400 && /visibility/i.test(error.body || "")) throw new ToolInputError(`${namespace} does not allow ${visibility} projects: ${String(error.body).slice(0, 160)}`);
+          throw error;
+        }
+        return { project: body.path_with_namespace, id: body.id, webUrl: body.web_url, httpUrl: body.http_url_to_repo, defaultBranch: body.default_branch || null, visibility: body.visibility, created: true, source: "gitlab api" };
+      },
+    },
+
     gitlab_pipeline: {
       description: "Read a GitLab pipeline: status and each job (stage, status, failure_reason), with the log tail of failed jobs. Without id: the project's recent pipelines (id, ref, status, time) — use that to find the one to read.",
       inputSchema: {

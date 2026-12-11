@@ -316,3 +316,46 @@ test("gitlab_mr edit rewrites title/description only, keeps Draft, and needs mut
   const blocked = createGitlabTools({ vault: { item: async () => "tok" }, fetchImpl, canMutate: () => false });
   await assert.rejects(() => blocked.gitlab_mr.execute({ project: "g/p", iid: 2, action: "edit", description: "x" }), /not enabled/);
 });
+
+test("gitlab_create_project: inside a group, private by default, an existing project returned untouched", async () => {
+  const posts = [];
+  const existing = new Set(["acme/core/old-app"]);
+  const fetchImpl = async (url, init = {}) => {
+    const p = decodeURIComponent(new URL(url).pathname);
+    if (p === "/api/v4/groups/acme/core") return Response.json({ id: 42, full_path: "acme/core", kind: "group" });
+    if (p.startsWith("/api/v4/groups/")) return new Response("{}", { status: 404 });
+    const one = p.match(/^\/api\/v4\/projects\/(.+)$/);
+    if (one && (init.method || "GET") === "GET") {
+      return existing.has(one[1]) ? Response.json({ id: 9, path_with_namespace: one[1], web_url: `https://g/${one[1]}`, http_url_to_repo: `https://g/${one[1]}.git`, default_branch: "main", visibility: "private" }) : new Response("{}", { status: 404 });
+    }
+    if (p === "/api/v4/projects" && init.method === "POST") {
+      const body = JSON.parse(init.body);
+      posts.push(body);
+      if (body.path === "taken") return new Response('{"message":{"path":["has already been taken"]}}', { status: 400 });
+      return Response.json({ id: 77, path_with_namespace: `acme/core/${body.path}`, web_url: `https://g/acme/core/${body.path}`, http_url_to_repo: `https://g/acme/core/${body.path}.git`, default_branch: "main", visibility: body.visibility });
+    }
+    return new Response("nope", { status: 404 });
+  };
+  const tools = createGitlabTools({ vault: { item: async () => "tok" }, fetchImpl, host: "https://gitlab.example.com" });
+
+  const made = await tools.gitlab_create_project.execute({ namespace: "acme/core", name: "Billing Service", description: "bills" });
+  assert.equal(made.created, true);
+  assert.equal(made.project, "acme/core/billing-service");
+  assert.deepEqual(posts[0], { name: "Billing Service", path: "billing-service", namespace_id: 42, visibility: "private", initialize_with_readme: true, description: "bills" });
+
+  await tools.gitlab_create_project.execute({ namespace: "acme/core", name: "x", path: "x-api", visibility: "internal", initializeWithReadme: false, defaultBranch: "develop" });
+  assert.deepEqual([posts[1].visibility, posts[1].initialize_with_readme, posts[1].default_branch, posts[1].path], ["internal", false, "develop", "x-api"]);
+
+  const old = await tools.gitlab_create_project.execute({ namespace: "acme/core", name: "old-app" });
+  assert.deepEqual([old.created, old.existing, old.id], [false, true, 9]);
+  assert.equal(posts.length, 2, "an existing project is never created again");
+
+  await assert.rejects(tools.gitlab_create_project.execute({ namespace: "acme/core", name: "t", path: "taken" }), /already taken/);
+  await assert.rejects(tools.gitlab_create_project.execute({ namespace: "acme/core", name: "p", visibility: "public" }), /private or internal/);
+  await assert.rejects(tools.gitlab_create_project.execute({ namespace: "someone", name: "p" }), /no GitLab group "someone"/);
+  await assert.rejects(tools.gitlab_create_project.execute({ namespace: "../etc", name: "p" }), /group path/);
+  await assert.rejects(tools.gitlab_create_project.execute({ namespace: "acme/core", name: "p", path: "-bad" }), /start with a letter/);
+  const off = createGitlabTools({ vault: { item: async () => "tok" }, fetchImpl, host: "https://gitlab.example.com", canMutate: () => false });
+  await assert.rejects(off.gitlab_create_project.execute({ namespace: "acme/core", name: "p" }), /not enabled/);
+  assert.equal(posts.length, 3, "refused calls never reach GitLab's create");
+});

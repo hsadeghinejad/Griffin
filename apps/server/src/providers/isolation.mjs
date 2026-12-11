@@ -37,6 +37,7 @@ export const ISOLATED_WITHHELD_EXACT = new Set([
   "repo_git",
   "gitlab_propose",
   "gitlab_project_member",
+  "gitlab_create_project",
   "peer_connection",
 ]);
 
