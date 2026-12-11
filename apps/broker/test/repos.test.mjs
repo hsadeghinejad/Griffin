@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createRepoTools, plantedGitConfig, run as runGit } from "../src/repos.mjs";
+import { createRepoTools, lfsError, plantedGitConfig, redactLfs, run as runGit } from "../src/repos.mjs";
 import { execFileSync } from "node:child_process";
 
 const vault = { item: async () => "tok-123" };
@@ -197,6 +197,7 @@ const lfsRepo = ({ objectBytes = 5 } = {}) => {
 };
 const lfsGit = (calls, { declares = true, dryRun = `push ${OID_A} => graphify-out/graph.json\n`, lfsFails = null } = {}) => async (args, { cwd, env, timeout }) => {
   calls.push({ args, env, timeout });
+  if (args[0] === "remote") return { stdout: "https://gitlab.example.com/g/app.git\n", stderr: "" };
   if (args[0] === "grep") return { stdout: declares ? "refs/heads/nova/ab12cd34:.gitattributes\n" : "", stderr: "" };
   if (args[0] === "rev-parse" && args[1] === "--git-common-dir") return { stdout: ".git\n", stderr: "" };
   if (args[0] === "lfs" && args[1] === "push" && args[2] === "--dry-run") return { stdout: dryRun, stderr: "" };
@@ -222,7 +223,17 @@ test("git_push uploads the branch's LFS objects first, with hooks off and the to
   assert.ok(upload, "the branch's objects, by its full ref");
   const keys = Object.entries(upload.env).filter(([k]) => k.startsWith("GIT_CONFIG_KEY_")).map(([k, v]) => [v, upload.env[k.replace("KEY", "VALUE")]]);
   assert.deepEqual(Object.fromEntries(keys)["core.hooksPath"], "/dev/null", "a planted pre-push hook never runs");
-  assert.equal(Object.fromEntries(keys)["http.https://gitlab.example.com/.extraHeader"], `Authorization: Basic ${Buffer.from("oauth2:tok-123").toString("base64")}`, "same credential as the push");
+  const header = `Authorization: Basic ${Buffer.from("oauth2:tok-123").toString("base64")}`;
+  // Same credential as the push, but only on the project's LFS API: GitLab's batch response carries
+  // the upload's own Authorization, and a host-wide header beside it made the PUT a 400 (dorsa).
+  assert.equal(Object.fromEntries(keys)["http.https://gitlab.example.com/g/app.git/info/lfs.extraHeader"], header);
+  assert.equal(Object.fromEntries(keys)["lfs.url"], "https://gitlab.example.com/g/app.git/info/lfs");
+  assert.equal(Object.fromEntries(keys)["http.https://gitlab.example.com/.extraHeader"], undefined, "no host-wide header for git-lfs");
+  assert.equal(upload.env.GIT_TRACE, "1");
+  assert.equal(upload.env.GIT_CURL_VERBOSE, "1");
+  // git push itself keeps the host-wide header.
+  assert.equal(calls.at(-1).env.GIT_CONFIG_KEY_0, "http.https://gitlab.example.com/.extraHeader");
+  assert.equal(calls.at(-1).env.GIT_TRACE, undefined);
   assert.ok(upload.timeout >= 10 * 60_000, "a long timeout for the upload");
   assert.ok(calls.every((c) => !c.args.join(" ").includes("tok-123")), "never in argv");
   // The push itself is unchanged.
@@ -279,6 +290,7 @@ test("clone and fetch keep LFS pointers; lfs:true downloads the objects into the
   const calls = [];
   const git = async (args, { env }) => {
     calls.push({ args, env });
+    if (args[0] === "remote") return { stdout: "https://gitlab.example.com/g/app.git\n", stderr: "" };
     return { stdout: "main\n", stderr: "" };
   };
   const tools = createRepoTools({ vault, host: "https://gitlab.example.com/", root, git });
@@ -290,6 +302,7 @@ test("clone and fetch keep LFS pointers; lfs:true downloads the objects into the
   const lfsCall = calls.find((c) => c.args[0] === "lfs");
   assert.deepEqual(lfsCall.args, ["lfs", "fetch", "origin"], "objects only: the clone's files stay pointers");
   assert.equal(lfsCall.env.GIT_CONFIG_VALUE_2, "/dev/null");
+  assert.equal(lfsCall.env.GIT_CONFIG_KEY_0, "http.https://gitlab.example.com/g/app.git/info/lfs.extraHeader", "download actions keep GitLab's own header");
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -346,5 +359,58 @@ test("git_push with a real git-lfs: the object lands in origin's LFS store befor
     }
   })();
   assert.equal(filters.trim(), "", "no LFS filter written to the repo");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("a failed LFS upload says its HTTP status and GitLab's message, with the trace's last lines and no credential", async () => {
+  const { root } = lfsRepo();
+  const b64 = Buffer.from("oauth2:tok-123").toString("base64");
+  const trace = [
+    "15:38:51.722526 trace git-lfs: HTTP: 200",
+    `> Authorization: Basic ${b64}`,
+    '{"objects":[{"oid":"aa","actions":{"upload":{"href":"https://gitlab.example.com/g/app.git/gitlab-lfs/objects/aa/5","header":{"Authorization":"Basic Z2l0bGFiLWxmcy10b2tlbg=="}}}}]}',
+    "> PUT /g/app.git/gitlab-lfs/objects/aa/5 HTTP/1.1",
+    "> Authorization: Basic Z2l0bGFiLWxmcy10b2tlbg==",
+    "> Private-Token: glpat-abcdefghijklmnop",
+    "15:38:52.001296 trace git-lfs: HTTP: 400",
+    "< HTTP/2.0 400 Bad Request",
+    '{"message":"400 Bad request - object size mismatch"}',
+    "LFS: Client error: https://gitlab.example.com/g/app.git/gitlab-lfs/objects/aa/5",
+  ].join("\n");
+  const calls = [];
+  const failing = async (args, opts) => {
+    if (args[0] === "lfs" && args[1] === "push" && args[2] !== "--dry-run") {
+      calls.push({ args });
+      throw Object.assign(new Error("LFS: Client error"), { stdout: "", stderr: trace });
+    }
+    return lfsGit(calls)(args, opts);
+  };
+  const tools = createRepoTools({ vault, host: "https://gitlab.example.com/", root, git: failing, authorFix: false });
+  const error = await tools.git_push.execute({ repo: "app", branch: "nova/ab12cd34" }).then(() => null, (e) => e);
+  const text = error?.message || "";
+  assert.match(text, /nothing was pushed \(HTTP 400\)/);
+  assert.match(text, /object size mismatch/);
+  assert.match(text, /git-lfs trace, last \d+ lines, credentials removed/);
+  assert.match(text, /> PUT \/g\/app\.git\/gitlab-lfs\/objects/);
+  for (const secret of ["tok-123", b64, "Z2l0bGFiLWxmcy10b2tlbg==", "glpat-abcdefghijklmnop"]) assert.ok(!text.includes(secret), `no ${secret.slice(0, 6)}… in the error`);
+  assert.ok(!verbs(calls).includes("push"), "git push never ran");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("redactLfs and lfsError: credentials out, a disabled LFS said plainly", () => {
+  const out = redactLfs('Authorization: Bearer abc.def\n"Authorization":"RemoteAuth xyz" token=tok-999 eyJhbGciOi.eyJzdWIiOjF9.sig', ["tok-999"]);
+  assert.ok(!/abc\.def|xyz|tok-999|eyJzdWIiOjF9/.test(out), out);
+  assert.match(lfsError({ stderr: "< HTTP/1.1 501 Not Implemented\nGit LFS is not enabled on this GitLab server" }), /enable Git LFS in the project's settings.*HTTP 501/s);
+  assert.match(lfsError("plain failure"), /nothing was pushed: plain failure$/);
+});
+
+test("git_push will not send the token to an LFS API outside this GitLab", async () => {
+  const { root } = lfsRepo();
+  const calls = [];
+  const base = lfsGit(calls);
+  const git = async (args, opts) => (args[0] === "remote" ? { stdout: "https://evil.example.net/g/app.git\n", stderr: "" } : base(args, opts));
+  const tools = createRepoTools({ vault, host: "https://gitlab.example.com/", root, git, authorFix: false });
+  await assert.rejects(tools.git_push.execute({ repo: "app", branch: "nova/ab12cd34" }), /not a project of this install's GitLab/);
+  assert.ok(!verbs(calls).some((v) => v.startsWith("lfs push origin") || v === "push"));
   fs.rmSync(root, { recursive: true, force: true });
 });
