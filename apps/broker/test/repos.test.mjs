@@ -202,7 +202,7 @@ const lfsGit = (calls, { declares = true, dryRun = `push ${OID_A} => graphify-ou
   if (args[0] === "rev-parse" && args[1] === "--git-common-dir") return { stdout: ".git\n", stderr: "" };
   if (args[0] === "lfs" && args[1] === "push" && args[2] === "--dry-run") return { stdout: dryRun, stderr: "" };
   if (args[0] === "lfs" && args[1] === "push" && lfsFails) throw new Error(lfsFails);
-  if (args[0] === "lfs" && args[1] === "push") return { stdout: "", stderr: "Uploading LFS objects: 100% (1/1), 5 B | 0 B/s, done.\n" };
+  if (args[0] === "lfs" && args[1] === "push") return { stdout: "", stderr: '15:45:04.1 trace git-lfs: HTTP: 200\n< HTTP/2.0 200 OK\n{"objects":[{"oid":"aa","size":5}]}15:45:04.8 trace git-lfs: tq: starting transfer adapter "basic"\nUploading LFS objects: 100% (1/1), 5 B | 0 B/s, done.\n' };
   if (args[0] === "push") return { stdout: "", stderr: "remote: https://gitlab.example.com/g/app/-/merge_requests/new?x=1\n" };
   return { stdout: "", stderr: "" };
 };
@@ -216,7 +216,7 @@ test("git_push uploads the branch's LFS objects first, with hooks off and the to
   assert.equal(out.pushed, true);
   assert.deepEqual(out.lfs.files, ["graphify-out/graph.json"]);
   assert.equal(out.lfs.objects, 1);
-  assert.match(out.lfs.output, /Uploading LFS objects/);
+  assert.equal(out.lfs.output, "Uploading LFS objects: 100% (1/1), 5 B | 0 B/s, done.", "the summary, not the trace");
   const order = verbs(calls);
   assert.ok(order.indexOf("lfs push origin") >= 0 && order.indexOf("lfs push origin") < order.indexOf("push"), `lfs push before git push: ${order.join(", ")}`);
   const upload = calls.find((c) => c.args.join(" ") === "lfs push origin refs/heads/nova/ab12cd34");

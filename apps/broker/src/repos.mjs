@@ -214,15 +214,16 @@ export function createRepoTools({ vault, host = "", root = genv("REPOS_ROOT", "/
     if (!url.startsWith(`${HOST}/`) || /\s|@/.test(url)) throw new ToolInputError("origin is not a project of this install's GitLab; its LFS objects are not sent from here");
     return `${url.replace(/\/+$/, "").replace(/(\.git)?$/, ".git")}/info/lfs`;
   }
-  // What git-lfs printed for a person: its progress/summary lines, not the trace.
-  const summaryOf = (out) =>
-    `${out.stdout}\n${out.stderr}`
+  // What git-lfs printed for a person: its progress/summary lines, never the trace (whose lines may
+  // run on after a JSON body, so any line mentioning the trace is dropped). Nothing left: "".
+  const summaryOf = (out) => {
+    const lines = `${out.stdout}\n${out.stderr}`
       .split(/[\r\n]+/)
       .map((l) => l.trim())
-      .filter((l) => l && !/^\d\d:\d\d:\d\d\.\d+ /.test(l) && !/^[<>{*]/.test(l))
-      .slice(-3)
-      .join("\n")
-      .slice(-500);
+      .filter((l) => l && !/trace git-lfs:|^\d\d:\d\d:\d\d\.\d+ /.test(l) && !/^[<>{}*\["]/.test(l));
+    const progress = lines.filter((l) => /(Uploading|Downloading) LFS objects|Fetching|done\b/i.test(l));
+    return (progress.length ? progress : lines).slice(-3).join("\n").slice(-500);
+  };
   const secretsOf = (base) => {
     const header = String(base.GIT_CONFIG_VALUE_0 || "");
     const b64 = header.replace(/^Authorization: Basic /, "");
