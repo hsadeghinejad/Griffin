@@ -144,7 +144,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // An install whose credential cannot read the platform's Grafana token hides those tools.
   const grafanaOff = genv("GRAFANA") === "off" ? { grafana: {} } : {};
   const brokerTools = genv("BROKER_TOOLS");
-  const allTools = createTools({ kube, vault, sshRun, ...grafanaOff });
+  // The site decides which packs are published (tools.mjs keepConfigured): without it every pack
+  // that needs a site entry (gitlab, repos, s3, routers, debugHosts, …) is dropped.
+  const allTools = createTools({ kube, vault, sshRun, site, ...grafanaOff });
   const server = createBrokerServer({
     tools: onlyTools(allTools, brokerTools),
     probe: createProbe({ clusters, kube }),
