@@ -576,7 +576,7 @@ describe("securityProfile isolation & OpenCode provider", () => {
       "kube_exec", "kube_get", "kube_delete", "s3_get", "s3_list", "pg_query",
       "delegate", "ask_agent", "subtasks", "network_ask", "network_agents", "telegram_send",
       "tell_owner", "notify_owner", "owner_task", "build_tool", "chat_send",
-      "repo_push", "repo_git", "gitlab_propose", "gitlab_project_member",
+      "repo_push", "repo_git", "gitlab_propose", "gitlab_project_member", "gitlab_create_project",
       "jobs_create", "mikrotik_print", "vcenter_vms", "incident_update", "infisical_get",
     ]) {
       assert.equal(isWithheldForIsolated(tool), true, tool);

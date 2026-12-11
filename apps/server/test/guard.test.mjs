@@ -523,3 +523,8 @@ test("in his chat held by others' words, the first gated call offers the one rec
   assert.equal(asked, 1, "a no to the reclaim falls back to the per-call question");
   forgetDecisions();
 });
+
+test("creating a GitLab project needs the owner's approval", () => {
+  const verdict = classify("gitlab_create_project", { namespace: "acme", name: "x" });
+  assert.match(verdict?.approve || "", /ساخت پروژهٔ تازه در گیت‌لب/);
+});

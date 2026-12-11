@@ -44,6 +44,7 @@ const TOOL_STATUS = {
   gitlab_mr: "مرج‌ریکوئست",
   gitlab_pipeline: "پایپ‌لاین",
   gitlab_project_member: "دسترسی پروژهٔ گیت‌لب",
+  gitlab_create_project: "ساخت پروژهٔ گیت‌لب",
   gitlab_propose: "ساخت مرج‌ریکوئست",
   gitlab_commits: "تاریخچهٔ کد",
   gitlab_protected_branches: "شاخه‌های محافظت‌شده",

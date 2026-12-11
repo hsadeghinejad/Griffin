@@ -140,6 +140,7 @@ const NEEDS_APPROVAL = new Map([
   ["infisical_machine_identity", "ساخت machine identity در Infisical یا عضو کردنش در یک پروژه"],
   ["infisical_create_project", "ساخت پروژهٔ Infisical"],
   ["gitlab_project_member", "دادن نقش (Reporter/Developer) به یک کاربر روی پروژهٔ گیت‌لب"],
+  ["gitlab_create_project", "ساخت پروژهٔ تازه در گیت‌لب"],
   ["kube_copy_secret", "کپی secret بین کلاسترها"],
   ["kube_create", "ساختن یک آبجکت در کلاستر"],
   ["kube_delete", "حذف یک آبجکت از کلاستر"],
