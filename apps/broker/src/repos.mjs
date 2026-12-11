@@ -106,7 +106,43 @@ export async function fixAuthors(git, opts, ref, who) {
   return [...made].map(([from, to]) => ({ from: from.slice(0, 12), to: to.slice(0, 12) }));
 }
 
-export function createRepoTools({ vault, host = "", root = genv("REPOS_ROOT", "/workspace/repos"), git = run, fetchImpl = fetch, defaultPush = pushToDefault(), authorFix = authorFixOn() }) {
+// Git LFS. A commit that adds an LFS-tracked file carries only its pointer; the object itself has to
+// reach GitLab's LFS store before `git push`, or GitLab refuses the push («LFS objects are missing»).
+// The repo's own pre-push hook would do that, but hooks never run here (core.hooksPath=/dev/null), so
+// the broker uploads the objects itself with `git lfs push`, under the same header as the push, set
+// for that one command (git-lfs reads http.<url>.extraHeader). No filter.lfs.* config is needed or
+// written anywhere: the repo's own config may not set one (PLANTED), and the clones keep pointers.
+// GRIFFIN_LFS_MAX_BYTES caps a single object (default 2 GiB).
+const LFS_MAX_BYTES = (env = process.env) => {
+  const n = Number(env.GRIFFIN_LFS_MAX_BYTES);
+  return Number.isFinite(n) && n > 0 ? n : 2 * 1024 ** 3;
+};
+const OID = /^[0-9a-f]{64}$/;
+const mb = (bytes) => `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+// Several minutes per GB, never under ten.
+export const lfsTimeoutMs = (bytes) => Math.max(10 * 60_000, Math.ceil((bytes / 1024 ** 3) * 6 * 60_000) + 5 * 60_000);
+
+/** The objects `git lfs push --dry-run` would upload: [{oid, path}]. */
+export function parseLfsDryRun(out) {
+  const objects = [];
+  for (const line of String(out).split("\n")) {
+    const m = /^push ([0-9a-f]{64}) => (.+)$/.exec(line.trim());
+    if (m && !objects.some((o) => o.oid === m[1])) objects.push({ oid: m[1], path: m[2] });
+  }
+  return objects;
+}
+
+/** git-lfs's error as the agent should read it: no credential in it, and a disabled LFS said plainly. */
+export function lfsError(message, secrets = [], lead = "the LFS upload failed, so nothing was pushed") {
+  let text = String(message || "git lfs failed");
+  for (const s of secrets.filter(Boolean)) text = text.split(s).join("***");
+  if (/LFS (is )?(not enabled|disabled)|lfs.*(not enabled|disabled)|\b501\b|Not Implemented/i.test(text)) {
+    return `Git LFS is not enabled on this GitLab project: enable Git LFS in the project's settings (Settings → General → Visibility, project features, permissions → Git Large File Storage), then push again. git-lfs said: ${text.slice(-400)}`;
+  }
+  return `${lead}: ${text.slice(-600)}`;
+}
+
+export function createRepoTools({ vault, host = "", root = genv("REPOS_ROOT", "/workspace/repos"), git = run, fetchImpl = fetch, defaultPush = pushToDefault(), authorFix = authorFixOn(), lfsMaxBytes = LFS_MAX_BYTES() }) {
   const HOST = String(host || "").replace(/\/+$/, "");
   async function env(write = false) {
     if (!HOST) throw new ToolInputError("no GitLab configured (site.gitlab.url)");
@@ -122,7 +158,78 @@ export function createRepoTools({ vault, host = "", root = genv("REPOS_ROOT", "/
       // A repo's hooks never run here, beside the vault.
       GIT_CONFIG_KEY_2: "core.hooksPath",
       GIT_CONFIG_VALUE_2: "/dev/null",
+      // Checkouts keep LFS pointers; real files come only from an explicit `lfs: true` (lfsFetch).
+      GIT_LFS_SKIP_SMUDGE: "1",
     };
+  }
+  // The same env plus what git-lfs alone needs: no lock check (it asks the server per push and is not
+  // a rule of ours), and no attempt at a credential helper or prompt.
+  const withLfs = (base) => {
+    const n = Number(base.GIT_CONFIG_COUNT);
+    return { ...base, GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: "lfs.locksverify", [`GIT_CONFIG_VALUE_${n}`]: "false", GIT_ASKPASS: "/bin/false" };
+  };
+  const secretsOf = (base) => {
+    const header = String(base.GIT_CONFIG_VALUE_0 || "");
+    const b64 = header.replace(/^Authorization: Basic /, "");
+    const token = b64 ? Buffer.from(b64, "base64").toString().replace(/^oauth2:/, "") : "";
+    return [header, b64, token];
+  };
+
+  // Does the branch tip declare any LFS path? A repo that does not never runs git-lfs (its push is
+  // exactly what it was before LFS support).
+  async function declaresLfs(cwd, ref) {
+    const out = await git(["grep", "-l", "-e", "filter=lfs", ref, "--", ".gitattributes", ":(glob)**/.gitattributes"], { cwd, env: process.env, timeout: 20_000 }).catch(() => ({ stdout: "" }));
+    return String(out.stdout).split("\n").some((line) => line.trim().endsWith(".gitattributes"));
+  }
+
+  // Uploads the LFS objects `ref`'s new commits point at, before the push. Returns a summary for the
+  // tool result, or {} when there is nothing to upload. Throws (and the caller does not push) when an
+  // object is missing here, over the size cap, or the upload fails.
+  async function lfsPush(cwd, ref, base) {
+    if (!(await declaresLfs(cwd, ref))) return {};
+    const lfsEnv = withLfs(base);
+    await git(["lfs", "version"], { cwd, env: lfsEnv, timeout: 20_000 }).catch(() => {
+      throw new Error("this branch uses Git LFS but git-lfs is not installed in the broker; rebuild the broker image");
+    });
+    const dry = await git(["lfs", "push", "--dry-run", "origin", ref], { cwd, env: lfsEnv, timeout: 120_000 });
+    const objects = parseLfsDryRun(`${dry.stdout}\n${dry.stderr}`);
+    if (!objects.length) return {};
+    const common = path.resolve(cwd, (await git(["rev-parse", "--git-common-dir"], { cwd, env: process.env, timeout: 20_000 })).stdout.trim());
+    let bytes = 0;
+    for (const o of objects) {
+      if (!OID.test(o.oid)) throw new Error(`unexpected LFS object id for ${o.path}`);
+      const file = path.join(common, "lfs", "objects", o.oid.slice(0, 2), o.oid.slice(2, 4), o.oid);
+      let size;
+      try {
+        size = fs.statSync(file).size;
+      } catch {
+        throw new ToolInputError(`the LFS object of ${o.path} is not in this clone's LFS store, so it cannot be uploaded; commit the file where git-lfs is available (git lfs track + add), then push again`);
+      }
+      if (size > lfsMaxBytes) throw new ToolInputError(`${o.path} is ${mb(size)}, over this install's LFS limit of ${mb(lfsMaxBytes)} per file (GRIFFIN_LFS_MAX_BYTES); nothing was pushed`);
+      bytes += size;
+    }
+    let out;
+    try {
+      out = await git(["lfs", "push", "origin", ref], { cwd, env: lfsEnv, timeout: lfsTimeoutMs(bytes) });
+    } catch (error) {
+      throw new Error(lfsError(error.message, secretsOf(base)));
+    }
+    const lines = `${out.stdout}\n${out.stderr}`.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean);
+    return { lfs: { objects: objects.length, bytes, size: mb(bytes), files: objects.slice(0, 20).map((o) => o.path), output: lines.slice(-3).join("\n").slice(-500) } };
+  }
+
+  // `lfs: true` on clone/fetch: the LFS objects of the checked-out ref go into the clone's shared LFS
+  // store (.git/lfs/objects), where every chat worktree's `git lfs checkout` finds them. The clone's
+  // own files stay pointers, so it never looks modified to the git that has no LFS filter.
+  async function lfsFetch(cwd, base) {
+    const lfsEnv = withLfs(base);
+    try {
+      const out = await git(["lfs", "fetch", "origin"], { cwd, env: lfsEnv, timeout: 60 * 60_000 });
+      const lines = `${out.stdout}\n${out.stderr}`.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean);
+      return { lfs: { fetched: true, output: lines.slice(-3).join("\n").slice(-500), note: "objects are in the clone's LFS store; in a chat worktree `git lfs checkout` swaps the pointers for the files" } };
+    } catch (error) {
+      return { lfs: { fetched: false, error: lfsError(error.message, secretsOf(base), "git lfs fetch failed") } };
+    }
   }
   const repoDir = (repo) => {
     if (!NAME.test(String(repo || "")) || repo === "_wt") throw new ToolInputError("invalid repo name");
@@ -199,10 +306,14 @@ export function createRepoTools({ vault, host = "", root = genv("REPOS_ROOT", "/
   return {
     git_clone: {
       description:
-        "Clone a GitLab project (group/name) into the repos folder so chats can work on it (each chat gets its own worktree and branch). name defaults to the project's last path part. Never overwrites an existing folder.",
+        "Clone a GitLab project (group/name) into the repos folder so chats can work on it (each chat gets its own worktree and branch). name defaults to the project's last path part. Never overwrites an existing folder. Git LFS files are checked out as pointers; lfs:true also downloads their objects.",
       inputSchema: {
         type: "object",
-        properties: { project: { type: "string", maxLength: 255 }, name: { type: "string", maxLength: 100 } },
+        properties: {
+          project: { type: "string", maxLength: 255 },
+          name: { type: "string", maxLength: 100 },
+          lfs: { type: "boolean", description: "also download the Git LFS objects of the default branch into the clone's LFS store (the checkout keeps pointers; in a chat worktree `git lfs checkout` swaps them for the files)" },
+        },
         required: ["project"],
         additionalProperties: false,
       },
@@ -216,7 +327,8 @@ export function createRepoTools({ vault, host = "", root = genv("REPOS_ROOT", "/
         fs.mkdirSync(root, { recursive: true });
         await git(["clone", "-q", `${HOST}/${project}.git`, dir], { cwd: root, env: await env(), timeout: 10 * 60_000 });
         const { stdout } = await git(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: dir, env: await env(), timeout: 20_000 });
-        return { repo: name, project, defaultBranch: stdout.trim(), path: dir, source: "git clone" };
+        const lfs = args.lfs ? await lfsFetch(dir, await env()) : {};
+        return { repo: name, project, defaultBranch: stdout.trim(), path: dir, ...lfs, source: "git clone" };
       },
     },
 
@@ -225,7 +337,11 @@ export function createRepoTools({ vault, host = "", root = genv("REPOS_ROOT", "/
         "Fetch origin for one of the repos (refreshes the branches new chat worktrees start from). update:true also fast-forwards the clone's own checkout when it is clean (never a merge, never a reset).",
       inputSchema: {
         type: "object",
-        properties: { repo: { type: "string", maxLength: 100 }, update: { type: "boolean" } },
+        properties: {
+          repo: { type: "string", maxLength: 100 },
+          update: { type: "boolean" },
+          lfs: { type: "boolean", description: "also download the Git LFS objects of the clone's checked-out branch into its LFS store (files stay pointers until `git lfs checkout` in a worktree)" },
+        },
         required: ["repo"],
         additionalProperties: false,
       },
@@ -233,24 +349,25 @@ export function createRepoTools({ vault, host = "", root = genv("REPOS_ROOT", "/
         const cwd = repoDir(args.repo);
         const opts = { cwd, env: await env(), timeout: 120_000 };
         await git(["fetch", "-q", "--prune", "origin"], opts);
-        if (!args.update) return { repo: args.repo, fetched: true, source: "git fetch" };
+        const lfs = args.lfs ? await lfsFetch(cwd, opts.env) : {};
+        if (!args.update) return { repo: args.repo, fetched: true, ...lfs, source: "git fetch" };
         const dirty = (await git(["status", "--porcelain", "--untracked-files=no"], opts)).stdout.trim();
-        if (dirty) return { repo: args.repo, fetched: true, updated: false, reason: "local changes in the clone", source: "git fetch" };
+        if (dirty) return { repo: args.repo, fetched: true, updated: false, reason: "local changes in the clone", ...lfs, source: "git fetch" };
         // A checkout an agent left on its own branch (detached, no upstream, or with commits of its own)
         // is its work: fetched, not moved. It was logged as an error every 10 minutes on six installs (2026-10-21).
-        const skip = (reason) => ({ repo: args.repo, fetched: true, updated: false, reason, source: "git fetch" });
+        const skip = (reason) => ({ repo: args.repo, fetched: true, updated: false, reason, ...lfs, source: "git fetch" });
         const upstream = await git(["rev-parse", "--abbrev-ref", "@{upstream}"], opts).catch(() => null);
         if (!upstream) return skip("the checkout is not on a branch that tracks origin");
         if (await git(["merge-base", "--is-ancestor", "HEAD", "@{upstream}"], opts).then(() => false, () => true)) return skip("the checkout has commits of its own");
         await git(["merge", "-q", "--ff-only", "@{upstream}"], opts);
         const head = (await git(["rev-parse", "--short", "HEAD"], opts)).stdout.trim();
-        return { repo: args.repo, fetched: true, updated: true, head, source: "git fetch + ff" };
+        return { repo: args.repo, fetched: true, updated: true, head, ...lfs, source: "git fetch + ff" };
       },
     },
 
     git_push: {
       description:
-        "Push a chat's own branch (<your name>/<id>) of a repo to GitLab — never another branch, never --force. Commits origin does not have yet go out under the token's own GitLab name (re-made before the push when they say someone else; the answer lists them). Returns git's output, which carries the link to open a merge request.",
+        "Push a chat's own branch (<your name>/<id>) of a repo to GitLab — never another branch, never --force. Commits origin does not have yet go out under the token's own GitLab name (re-made before the push when they say someone else; the answer lists them). Git LFS objects the new commits point at are uploaded first (nothing is pushed if that fails; one file may not exceed the install's LFS limit). Returns git's output, which carries the link to open a merge request.",
       inputSchema: {
         type: "object",
         properties: {
@@ -271,10 +388,13 @@ export function createRepoTools({ vault, host = "", root = genv("REPOS_ROOT", "/
           const target = (await (await projectApi(project))("")).default_branch;
           if (!target || !/^[A-Za-z0-9._\/-]{1,100}$/.test(target)) throw new Error(`${project} has no usable default branch`);
           const fixed = await asPusher(repoDir(args.repo), args.branch, await env(true));
+          const lfs = await lfsPush(repoDir(args.repo), `refs/heads/${args.branch}`, await env(true));
           const { stdout, stderr } = await git(["push", "--porcelain", "origin", `refs/heads/${args.branch}:refs/heads/${target}`], { cwd: repoDir(args.repo), env: await env(true), timeout: 180_000 });
-          return { repo: args.repo, branch: args.branch, pushed: true, target, project, ...fixed, output: `${stdout}${stderr}`.trim().slice(-1500), source: "git push" };
+          return { repo: args.repo, branch: args.branch, pushed: true, target, project, ...fixed, ...lfs, output: `${stdout}${stderr}`.trim().slice(-1500), source: "git push" };
         }
         const fixed = await asPusher(repoDir(args.repo), args.branch, await env(true));
+        // LFS objects first: a failed upload throws here, and the branch is not pushed.
+        const lfs = await lfsPush(repoDir(args.repo), `refs/heads/${args.branch}`, await env(true));
         const { stdout, stderr } = await git(["push", "--porcelain", "origin", `refs/heads/${args.branch}:refs/heads/${args.branch}`], {
           cwd: repoDir(args.repo),
           env: await env(true),
@@ -282,7 +402,7 @@ export function createRepoTools({ vault, host = "", root = genv("REPOS_ROOT", "/
         });
         const mr = /https:\/\/\S+merge_requests\/new\S*/.exec(stderr)?.[0] || null;
         const opened = args.mrTitle ? await openDraft(args) : null;
-        return { repo: args.repo, branch: args.branch, pushed: true, mergeRequestUrl: opened?.webUrl || mr, ...(opened ? { mergeRequest: opened } : {}), ...fixed, output: `${stdout}${stderr}`.trim().slice(-1500), source: "git push" };
+        return { repo: args.repo, branch: args.branch, pushed: true, mergeRequestUrl: opened?.webUrl || mr, ...(opened ? { mergeRequest: opened } : {}), ...fixed, ...lfs, output: `${stdout}${stderr}`.trim().slice(-1500), source: "git push" };
       },
     },
   };

@@ -56,6 +56,27 @@ git. Then:
 docker compose -f deploy/compose.yaml up -d --build
 ```
 
+### Git LFS
+
+`git_push` uploads the LFS objects a branch's new commits point at (`git lfs push`, same token, hooks
+off) before it pushes, and pushes nothing if that upload fails. One object may not exceed
+`GRIFFIN_LFS_MAX_BYTES` (default 2 GiB); the project needs Git LFS enabled in GitLab. Clones and
+fetches keep LFS files as pointers; `git_clone` / `git_fetch` with `lfs: true` download the objects
+into the clone's LFS store, and `git lfs checkout` in a worktree turns the pointers into files.
+
+No repo may set `filter.lfs.*` in its own `.git/config` (the broker refuses to run git in it), so
+`git lfs install` is not used. To commit an LFS file in a worktree, give the clean filter to that one
+command:
+
+```bash
+echo 'big.bin filter=lfs diff=lfs merge=lfs -text' >> .gitattributes
+git -c filter.lfs.clean='git-lfs clean -- %f' -c filter.lfs.required=true add .gitattributes big.bin
+git commit -m "add big.bin"
+```
+
+After `git lfs checkout`, a worktree holds the real file; stage it again only with that same `-c`
+pair, or the plain `git add` commits the whole file instead of its pointer.
+
 ## Offline npm cache
 
 By default the image installs packages from the npm registry. If the build host cannot reach it
