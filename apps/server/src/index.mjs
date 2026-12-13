@@ -97,7 +97,7 @@ import { OWNER_CHAT_TOOLS_CONFIG, createOwnerChatToolkit, isOwnerChat, offersOwn
 import { TELEGRAM_LEDGER_CONFIG, ledgerRecorder, ledgerTools } from "./telegram-ledger.mjs";
 import { watchListTools } from "./integrations/telegram-watch-list.mjs";
 import { INBOX_PROMPT, createInbox, createInboxTools, dmMode, inboxRoutes, restrictForInbox } from "./telegram-inbox.mjs";
-import { TELEGRAM_BOT_API_CONFIG } from "./integrations/bots.mjs";
+import { TELEGRAM_BOT_API_CONFIG, recordBotTap } from "./integrations/bots.mjs";
 import { PLAN_TOOL, chatPlanRoutes, chatPlanTool, offersPlan, planLine } from "./chat-plan.mjs";
 import { createIssueTracker, issueRoutes } from "./issues.mjs";
 import { chatChanges, chatFileDiff, chatTerminalRun } from "./chat-changes.mjs";
@@ -3636,6 +3636,9 @@ const integrations = createIntegrations({
   store, runner, timelines, asks, peerAuth, publicUrl: genv("PUBLIC_URL", ""), telegramProxy: () => parseProxy(genv("TELEGRAM_SOCKS")),
   pendingWork: (chatId) => (peersHolder.current?.pendingDelegates(chatId) || 0) + network.pending(chatId),
   ownerJobApprovals: (chatId) => ownerJobs.fullTools(chatId),
+  // A button a script on this box sent with the bot's token (`x:<name>:<value>`): the owner's tap
+  // lands in DATA/bot-taps/<name>.jsonl for that script (e.g. the excel queue's «start the next one»).
+  onBotTap: (tap) => recordBotTap(path.join(DATA, "bot-taps"), tap),
   // A burst of a colleague's messages waits this long after the latest one and becomes one turn.
   burstMs: Number(genv("TG_BURST_SECONDS", "45")) * 1000,
   telegramApp: () => readTelegramApp(DATA),

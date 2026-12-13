@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { markdownToPlain, markdownToTelegramHtml, splitMarkdown, withAgentFooter } from "./format.mjs";
 import { PERSONA } from "../persona.mjs";
 import { withoutInertMarks, withoutInertMarksIn } from "../redact.mjs";
@@ -91,6 +93,21 @@ export function parseAskCallback(data) {
   return null;
 }
 
+/** callback_data for a button that another process on this box sent with the bot's own token
+ * (an outside button): `x:<name>:<value>`. A tap by the owner is written down for that process
+ * (onTap → recordBotTap), which reads it from the data folder; the platform runs nothing for it. */
+export function parseTapCallback(data) {
+  const m = String(data || "").match(/^x:([a-z0-9-]{1,24}):([A-Za-z0-9_.-]{1,32})$/);
+  return m ? { name: m[1], value: m[2] } : null;
+}
+
+/** One line per tap in <dir>/<name>.jsonl (append-only), so a cron/systemd script can act on it. */
+export async function recordBotTap(dir, tap) {
+  await fs.mkdir(dir, { recursive: true });
+  const line = JSON.stringify({ at: new Date().toISOString(), value: tap.value, label: tap.label || "", chat: tap.chat, sender: tap.senderId ?? null, message: tap.messageId ?? null, bot: tap.integrationId });
+  await fs.appendFile(path.join(dir, `${tap.name}.jsonl`), `${line}\n`);
+}
+
 /** callback_data for the model menu: `m:<pick-id>:<i>` — a tap picks the i-th offered choice. */
 export function parseModelCallback(data) {
   const m = String(data || "").match(/^m:([a-f0-9]{6,16}):(\d+)$/i);
@@ -130,7 +147,7 @@ const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 
 // transcribe(bytes, type) → the words of a voice message (stt.mjs createTranscriber), or null when
 // this install has none: the speech service, not the agent's model, writes the voice down.
-export function createBotChannel({ integration, api, bridge, transcribe = null, log = console, webhookUrl = null, webhookSecret = null }) {
+export function createBotChannel({ integration, api, bridge, transcribe = null, onTap = null, log = console, webhookUrl = null, webhookSecret = null }) {
   const seenUpdates = new Set();
   const { id } = integration;
   let stopped = false;
@@ -312,6 +329,38 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
       // The model menu's own buttons (parseModelCallback), before the question buttons below, which
       // ack and drop every callback they do not parse (or model taps would do nothing). The owner picks a model for
       // THIS conversation; the run in flight keeps its model, the next turn runs on the new one.
+      // An outside button (parseTapCallback): only the owner's tap counts, it is written down for the
+      // script that sent it, and the buttons leave the message so the owner sees the tap landed.
+      const outsideTap = update.callback_query && onTap ? parseTapCallback(update.callback_query.data) : null;
+      if (outsideTap) {
+        const query = update.callback_query;
+        const from = String(query.message?.chat?.id ?? query.from?.id);
+        const senderId = query.from?.id ?? null;
+        const ack = (text) => api.call("answerCallbackQuery", { callback_query_id: query.id, ...(text ? { text, show_alert: false } : {}) }).catch(() => {});
+        if (!paired().has(from) || (bridge.mayAnswerIn && !bridge.mayAnswerIn(id, from, senderId))) {
+          await ack("فقط صاحبِ ربات می‌تواند این دکمه را بزند");
+          return;
+        }
+        const messageId = query.message?.message_id ?? null;
+        const label = (query.message?.reply_markup?.inline_keyboard || []).flat().find((b) => b?.callback_data === query.data)?.text || "";
+        try {
+          await onTap({ integrationId: id, ...outsideTap, label, chat: from, senderId, messageId });
+        } catch (error) {
+          log.error?.(`[bots] ${id}: outside button ${outsideTap.name} not recorded: ${error.message}`);
+          await ack("ثبت نشد؛ دوباره بزن");
+          return;
+        }
+        await ack("✅ ثبت شد");
+        if (messageId != null) {
+          await api.call("editMessageText", {
+            chat_id: from,
+            message_id: messageId,
+            text: `${String(query.message?.text || "").slice(0, 3500)}\n\n☑️ زدید: ${label || "ثبت شد"}`,
+            reply_markup: { inline_keyboard: [] },
+          }).catch(() => {});
+        }
+        return;
+      }
       const chatTap = update.callback_query ? parseChatCallback(update.callback_query.data) : null;
       if (chatTap) {
         const query = update.callback_query;
