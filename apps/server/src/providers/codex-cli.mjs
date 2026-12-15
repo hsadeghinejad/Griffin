@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { PROVIDER_OPENAI, SECURITY_TRUSTED } from "./ids.mjs";
+import { codexEfforts, PROVIDER_OPENAI, SECURITY_TRUSTED } from "./ids.mjs";
 import { openMcpTurn } from "./mcp-bridge.mjs";
 import { genv } from "../env.mjs";
 import { hardenedEnv } from "../claude-safety.mjs";
@@ -350,7 +350,11 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
     }
     try {
       const r = await server().request("model/list", {});
-      const list = (r?.data || r?.models || []).filter((m) => !m.hidden).map((m) => ({ id: String(m.id || m.model), name: String(m.displayName || m.id || m.model), label: String(m.displayName || m.id || m.model), provider: PROVIDER_OPENAI }));
+      const list = (r?.data || r?.models || []).filter((m) => !m.hidden).map((m) => {
+        const id = String(m.id || m.model);
+        const name = String(m.displayName || id);
+        return { id, name, label: name, provider: PROVIDER_OPENAI, ...codexEfforts(m) };
+      });
       if (list.length) return list;
     } catch {}
     return CODEX_CLI_MODELS.map((m) => ({ ...m, provider: PROVIDER_OPENAI }));

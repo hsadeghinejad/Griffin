@@ -904,22 +904,24 @@ export function EffortPicker({ effort = "", model = "", agent = "griffin", onCha
   // «پیشنهادی» is the model's own default (Claude Code's per-model catalog, via /api/models), not one
   // fixed level; with no pinned model, the one the agent or the engine would use.
   const models = usePolling("/api/models?provider=all", 10 * 60_000)?.models || [];
-  const [accounts, setAccounts] = useState([]);
-  useEffect(() => {
-    loadAccounts().then(setAccounts);
-  }, []);
+  const accounts = usePolling("/api/providers", 10 * 60_000)?.providers || [];
   if (!account || kind === "cursor") return null;
+  const engine = accounts.find((a) => a.id === account);
+  const accountEffort = engine?.plan === "codex" ? engine.reasoningEffort : "";
   const pinnedId = String(model || "").includes(":") ? model.split(/:(.*)/s)[1] : "";
-  const modelId = pinnedId || (runs.provider === account ? runs.model : "") || accounts.find((a) => a.id === account)?.defaultModel || "";
+  const modelId = pinnedId || (runs.provider === account ? runs.model : "") || engine?.defaultModel || "";
   const row = models.find((m) => m.provider === account && m.id === modelId);
   // A model that names its own levels (Antigravity's families: Gemini 4 Neon low … xhigh) offers those.
   const levels = row?.efforts?.length ? row.efforts : kind === "claude" ? ["low", "medium", "high", "xhigh", "max"] : ["low", "medium", "high"];
   const modelDefault = row?.defaultEffort;
-  const recommended = levels.includes(modelDefault) ? modelDefault : kind === "claude" ? "high" : "medium";
+  const fallback = kind === "claude" ? "high" : "medium";
+  const recommended = levels.includes(modelDefault) ? modelDefault : levels.includes(fallback) ? fallback : levels[0];
   // What runs with no choice here: a plain Claude login is held to the default (model-policy.mjs).
-  const plainClaude = kind === "claude" && !accounts.find((a) => a.id === account)?.endpoint;
-  const applied = plainClaude && modelHeld() ? DEFAULT_EFFORT : levels.includes(profile?.effort) ? profile.effort : recommended;
+  const plainClaude = kind === "claude" && !engine?.endpoint;
+  const inherited = profile?.effort || accountEffort;
+  const applied = plainClaude && modelHeld() ? DEFAULT_EFFORT : levels.includes(inherited) ? inherited : recommended;
   const current = levels.includes(effort) ? effort : applied;
+  if (levels.length === 1) return <span className="text-xs text-muted-foreground">{EFFORT_FA[current]}</span>;
   // Inline mode: renders EffortPanel directly inside mobile bottom sheets (no nested popover)
   if (inline) {
     return levels.length ? (

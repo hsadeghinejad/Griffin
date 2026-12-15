@@ -261,8 +261,8 @@ export function AgentsPage({ onBack, embedded = false }) {
                 <option value="low">{t("کم — سریع و ارزان")}</option>
                 <option value="medium">{t("متوسط")}</option>
                 <option value="high">{t("زیاد")}</option>
-                <option value="xhigh">{t("خیلی زیاد (فقط Claude)")}</option>
-                <option value="max">{t("حداکثر (فقط Claude)")}</option>
+                <option value="xhigh">{t("خیلی زیاد (Extra High)")}</option>
+                <option value="max">{t("حداکثر (Max)")}</option>
               </select>
             </label>
           </section>

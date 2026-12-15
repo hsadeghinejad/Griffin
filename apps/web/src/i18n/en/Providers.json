@@ -246,6 +246,7 @@
   "{n} کلید در چرخش": "{n} keys rotating",
   "{n} مسیر Fallback": "{n} fallback endpoints",
   "خیلی بالا (xhigh)": "Extra high (xhigh)",
+  "حداکثر (Max)": "Max",
   "کلیدهای API برای چرخش خودکار (هر خط یک کلید)": "API keys for auto-rotation (one key per line)",
   "حالت تک‌کلید": "Single-key mode",
   "چند کلید (چرخش ۴۲۹)": "Multi-key (429 rotation)",

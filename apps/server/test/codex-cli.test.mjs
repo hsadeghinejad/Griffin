@@ -76,8 +76,20 @@ describe("codex-cli provider", () => {
 
   it("lists the app-server's models and reports sign-in state in health", async () => {
     const p = createCodexCliProvider({ id: idOf("openai-t3"), dataDir, spawnImpl, env });
-    assert.deepEqual((await p.listModels()).map((m) => m.id), ["gpt-x"]);
+    const models = await p.listModels();
+    assert.deepEqual(models.map((m) => m.id), ["gpt-x", "limited", "legacy"]);
+    assert.deepEqual(models[0].efforts, ["low", "medium", "high", "xhigh"]);
+    assert.equal(models[0].defaultEffort, "high");
+    assert.deepEqual(models[1].efforts, ["high"]);
+    assert.equal(models[1].defaultEffort, undefined);
+    assert.equal(models[2].efforts, undefined);
     assert.equal((await p.health()).ok, false);
+  });
+
+  it("sends the selected xhigh effort unchanged to turn/start", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-effort"), dataDir, spawnImpl, env: { ...env, FAKE_EXPECT_EFFORT: "xhigh" } });
+    const run = await p.create({ cwd: dataDir }).send("hello", { effort: "xhigh" });
+    assert.deepEqual(await run.wait(), { status: "finished" });
   });
 
   it("is built by the factory only for plan codex + transport cli", () => {

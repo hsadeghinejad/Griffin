@@ -94,6 +94,18 @@ export function splitModel(id) {
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const effortOf = (value) => (EFFORTS.includes(value) ? value : null);
 
+// Codex CLI and the direct ChatGPT catalog use different field names for the same choices.
+export function codexEfforts(model) {
+  const options = model.supportedReasoningEfforts ?? model.supported_reasoning_levels;
+  if (!Array.isArray(options)) return {};
+  const efforts = EFFORTS.filter((level) => options.some((o) => (o?.reasoningEffort ?? o?.effort) === level));
+  const defaultEffort = model.defaultReasoningEffort ?? model.default_reasoning_level;
+  return {
+    ...(efforts.length ? { efforts } : {}),
+    ...(efforts.includes(defaultEffort) ? { defaultEffort } : {}),
+  };
+}
+
 export function normalizeProvider(value) {
   if (KIND_OF.has(value)) return value;
   if (ACCOUNT_ID.test(value || "") && (value === PROVIDER_OPENCODE || String(value).startsWith(`${PROVIDER_OPENCODE}-`))) {
