@@ -915,11 +915,13 @@ export function EffortPicker({ effort = "", model = "", agent = "griffin", onCha
   // A model that names its own levels (Antigravity's families: Gemini 4 Neon low … xhigh) offers those.
   const levels = row?.efforts?.length ? row.efforts : kind === "claude" ? ["low", "medium", "high", "xhigh", "max"] : ["low", "medium", "high"];
   const modelDefault = row?.defaultEffort;
-  const recommended = levels.includes(modelDefault) ? modelDefault : kind === "claude" ? "high" : "medium";
+  const fallback = kind === "claude" ? "high" : "medium";
+  const recommended = levels.includes(modelDefault) ? modelDefault : levels.includes(fallback) ? fallback : levels[0];
   // What runs with no choice here: a plain Claude login is held to the default (model-policy.mjs).
   const plainClaude = kind === "claude" && !accounts.find((a) => a.id === account)?.endpoint;
   const applied = plainClaude && modelHeld() ? DEFAULT_EFFORT : levels.includes(profile?.effort) ? profile.effort : recommended;
   const current = levels.includes(effort) ? effort : applied;
+  if (levels.length === 1) return <span className="text-xs text-muted-foreground">{EFFORT_FA[current]}</span>;
   // Inline mode: renders EffortPanel directly inside mobile bottom sheets (no nested popover)
   if (inline) {
     return levels.length ? (

@@ -12,7 +12,13 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     case "account/login/start":
       ok({ type: "chatgptDeviceCode", loginId: "L1", verificationUrl: "https://auth.openai.com/codex/device", userCode: "ABCD-1234" });
       return setTimeout(() => { signedIn = true; out({ method: "account/login/completed", params: { loginId: "L1", success: true, error: null } }); }, 30);
-    case "model/list": return ok({ data: [{ id: "gpt-x", displayName: "GPT X", hidden: false }] });
+    case "model/list": return ok({ data: [
+      { id: "gpt-x", displayName: "GPT X", defaultReasoningEffort: "high",
+        supportedReasoningEfforts: ["low", "medium", "high", "xhigh"].map((reasoningEffort) => ({ reasoningEffort })) },
+      { id: "limited", defaultReasoningEffort: "unknown", supportedReasoningEfforts: [{ reasoningEffort: "high" }, { reasoningEffort: "unknown" }] },
+      { id: "legacy" },
+      { id: "hidden", hidden: true },
+    ] });
     case "thread/start": case "thread/resume":
       if (process.env.FAKE_WEDGE === "1") return; // never answers: a wedged app-server
       if (m.method === "thread/resume" && m.params.threadId === "gone") return out({ id: m.id, error: { code: -32600, message: "thread not found: gone" } });
@@ -21,6 +27,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       if (process.env.FAKE_CHECK_CONFIG === "1" && !(m.params.config?.["features.concurrent_reasoning_summaries"] === true && m.params.config?.mcp_optional_startup_grace_ms === 10000)) return out({ id: m.id, error: { code: -32602, message: "thread config missing T3 settings" } });
       return ok({ thread: { id: m.params.threadId || "t1" } });
     case "turn/start": {
+      if (process.env.FAKE_EXPECT_EFFORT && m.params.effort !== process.env.FAKE_EXPECT_EFFORT) {
+        return out({ id: m.id, error: { code: -32602, message: "unexpected reasoning effort" } });
+      }
       const threadId = "t1";
       ok({ turn: { id: "u1", status: "inProgress", items: [] } });
       const text = m.params.input[0].text;
