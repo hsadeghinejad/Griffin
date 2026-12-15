@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { EFFORTS, PROVIDER_OPENAI, SECURITY_TRUSTED } from "./ids.mjs";
+import { codexEfforts, PROVIDER_OPENAI, SECURITY_TRUSTED } from "./ids.mjs";
 import { openMcpTurn } from "./mcp-bridge.mjs";
 import { genv } from "../env.mjs";
 import { hardenedEnv } from "../claude-safety.mjs";
@@ -353,14 +353,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
       const list = (r?.data || r?.models || []).filter((m) => !m.hidden).map((m) => {
         const id = String(m.id || m.model);
         const name = String(m.displayName || id);
-        const options = Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts : [];
-        // Keep the slider ordered and only offer levels both this model and the chat understand.
-        const efforts = EFFORTS.filter((level) => options.some((o) => o?.reasoningEffort === level));
-        return {
-          id, name, label: name, provider: PROVIDER_OPENAI,
-          ...(efforts.length ? { efforts } : {}),
-          ...(efforts.includes(m.defaultReasoningEffort) ? { defaultEffort: m.defaultReasoningEffort } : {}),
-        };
+        return { id, name, label: name, provider: PROVIDER_OPENAI, ...codexEfforts(m) };
       });
       if (list.length) return list;
     } catch {}

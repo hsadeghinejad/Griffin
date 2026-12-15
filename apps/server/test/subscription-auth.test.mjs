@@ -111,6 +111,16 @@ test("credentials refresh an expiring grant once and keep the new token", async 
   assert.equal(refreshes, 1);
 });
 
+test("the direct ChatGPT catalog exposes its supported effort levels", async () => {
+  const models = await codexTransport.models({}, {
+    baseUrl: "https://example.test",
+    fetchImpl: async () => json(200, { models: [{ slug: "gpt-x", default_reasoning_level: "xhigh",
+      supported_reasoning_levels: [{ effort: "max" }, { effort: "xhigh" }, { effort: "low" }] }] }),
+  });
+  assert.deepEqual(models[0].efforts, ["low", "xhigh", "max"]);
+  assert.equal(models[0].defaultEffort, "xhigh");
+});
+
 test("codexBody maps chat history to Responses input", () => {
   const body = codexBody({
     model: "gpt-5.5",
@@ -194,6 +204,7 @@ test("openai provider on a codex plan: one run end to end, 401 refreshes once", 
     baseUrl: "https://chatgpt.com/backend-api/codex",
     defaultModel: "gpt-5.5",
     plan: "codex",
+    reasoningEffort: "max",
     credentials: async ({ force } = {}) => {
       if (force) forced += 1;
       return { plan: "codex", access: force ? "fresh" : "stale", accountId: "acc" };
@@ -215,6 +226,9 @@ test("openai provider on a codex plan: one run end to end, 401 refreshes once", 
   assert.equal(sent[1].account, "acc");
   assert.equal(sent[1].body.model, "gpt-5.5");
   assert.equal(sent[1].body.input[0].content[0].text, "hello");
+  assert.equal(sent[1].body.reasoning.effort, "max");
+  assert.equal((await (await agent.send("again", { effort: "xhigh" })).wait()).status, "finished");
+  assert.equal(sent.at(-1).body.reasoning.effort, "xhigh");
 });
 
 test("index.mjs declares planAccount once (a route-scope namesake hid it: «unknown plan: undefined», 2026-11-21)", async () => {

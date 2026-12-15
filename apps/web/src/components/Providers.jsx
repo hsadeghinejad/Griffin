@@ -1205,6 +1205,7 @@ function ProviderEditor({ provider, groupSiblings = 0, presets, claudeEndpoints,
               <option value="medium">{t("متوسط (medium)")}</option>
               <option value="high">{t("عمیق (high)")}</option>
               <option value="xhigh">{t("خیلی بالا (xhigh)")}</option>
+              {provider.plan === "codex" ? <option value="max">{t("حداکثر (Max)")}</option> : null}
             </select>
           </label>
         ) : null}

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { codexEfforts } from "./ids.mjs";
 import { ANTIGRAVITY_USER_AGENT, MIMO_APP_VERSION, MIMO_BASE_URL, MIMO_SOURCE, MIMO_USER_AGENT, mimoCookieHeader } from "../subscription-auth.mjs";
 
 // The wire of the subscription engines (subscription-auth.mjs). openai.mjs keeps its session in
@@ -184,7 +185,7 @@ export const codexTransport = {
       .map((m) => {
         const id = String(m.slug || m.id);
         const more = /^gpt-[0-4](?:[.-]|$)|^o[134](?:-|$)/i.test(id);
-        return { id, name: String(m.display_name || m.slug || m.id), ...(more ? { more: true } : {}) };
+        return { id, name: String(m.display_name || m.slug || m.id), ...codexEfforts(m), ...(more ? { more: true } : {}) };
       })
       .sort((a, b) => Number(Boolean(a.more)) - Number(Boolean(b.more)));
   },

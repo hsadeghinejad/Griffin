@@ -291,7 +291,7 @@ export function createAppSettingsTools({
           codexCli: { type: "boolean", description: "For add kind=openai with baseUrl and an Infisical/secret key: run the official codex binary against that Responses-API site (sites that allow only Codex-like clients)" },
           endpoint: { type: "string", enum: ["anthropic", "zai", "synthetic", "custom"], description: "For claude-* accounts: endpoint" },
           defaultModel: { type: "string", description: "Default model id (empty string clears to auto)" },
-          reasoningEffort: { type: "string", enum: ["", "low", "medium", "high", "max"], description: "Reasoning effort level" },
+          reasoningEffort: { type: "string", enum: ["", "low", "medium", "high", "xhigh", "max"], description: "Reasoning effort level (max for ChatGPT subscriptions)" },
           enabled: { type: "boolean", description: "Enable or disable the engine" },
           auto: { type: "boolean", description: "Include in automatic fallback switching" },
           switchSameKind: { type: "boolean", description: "For action=settings: switch only to another account of the same kind" },

@@ -1046,12 +1046,10 @@ export function createOpenAIProvider({
             const windowTokens = modelContextWindow({ model: modelId, configWindow: configuredWindow(contextWindows, modelId), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW });
             const effectiveClearAt = Math.min(clearAtTokens, Math.max(20_000, Math.floor(windowTokens * 0.35)));
             const effectiveCompactAt = Math.min(compactAtTokens, Math.max(40_000, Math.floor(windowTokens * 0.65)));
-            // xhigh/max are Claude levels; an OpenAI-style endpoint gets its own top level unless allowXhigh is enabled (e.g. Gemini 4 Hydrogen).
-            // Antigravity has its own xhigh variants (transport.resolve picks them): the level goes as is.
-            // Only an engine the owner marked (allowXhigh, e.g. the Gemini 4 Hydrogen preset) may send xhigh:
-            // guessing it from the baseUrl broke trusted engines whose endpoint accepts only low/medium/high.
-            const xhighOk = Boolean(allowXhigh);
-            const effort = (transport?.resolve || xhighOk ? null : { xhigh: "high", max: "high" }[sendOptions.effort || reasoningEffort]) || sendOptions.effort || reasoningEffort;
+            // Codex accepts native reasoning levels. Keep the compatibility cap for generic endpoints.
+            const requested = sendOptions.effort || reasoningEffort;
+            const native = plan === "codex" || transport?.resolve || allowXhigh;
+            const effort = !native && ["xhigh", "max"].includes(requested) ? "high" : requested;
             const system = systemPrompt(options, sendOptions.mode);
             session.messages.push({ role: "user", content: toUserContent(message) });
             committed = session.messages.length;

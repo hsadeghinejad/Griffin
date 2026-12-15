@@ -89,6 +89,41 @@ async function startServer(dir, extraEnv = {}) {
   return { api, stop, port };
 }
 
+test("ChatGPT defaults persist per account, with agent and chat overrides", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-default-"));
+  const store = openStore(path.join(dir, "griffin.sqlite"));
+  const id = "openai-codex";
+  store.setKv("engines", JSON.stringify([{ id, kind: "openai", enabled: true }]));
+  store.setKv("provider:" + id, JSON.stringify({ plan: "codex", transport: "cli", model: "gpt-x" }));
+  store.setKv("engine-default", id);
+  store.close();
+  const { api, stop } = await startServer(dir);
+  t.after(async () => {
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const account = "/api/providers/" + id;
+  const setEffort = (reasoningEffort) => api("PATCH", account, { reasoningEffort });
+  assert.equal((await setEffort("invalid")).status, 400);
+  assert.equal((await setEffort("max")).status, 200);
+  const created = await api("POST", "/api/chats", { text: "hello", model: id + ":gpt-x" });
+  assert.equal(created.status, 201, created.text);
+  const chat = "/api/chats/" + created.json.chat.id;
+  const effort = async () => (await api("GET", chat + "/route")).json.run.effort;
+  assert.equal(await effort(), "max");
+  assert.equal((await setEffort("xhigh")).status, 200);
+  assert.equal(await effort(), "xhigh");
+  const agent = "/api/agents/" + created.json.chat.agent;
+  assert.equal((await api("PATCH", agent, { effort: "max" })).status, 200);
+  assert.equal(await effort(), "max");
+  assert.equal((await api("PATCH", chat, { effort: "low" })).status, 200);
+  assert.equal(await effort(), "low");
+  await api("PATCH", chat, { effort: "" });
+  await api("PATCH", agent, { effort: "" });
+  await setEffort("");
+  assert.equal(await effort(), null);
+});
+
 test("a pinned model survives a plan limit on its account; a switched-off model is neither run nor offered", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-pinned-"));
   seed(dir);

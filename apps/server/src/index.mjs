@@ -1530,6 +1530,15 @@ function routeModel(chat) {
     broken: (id) => stateOf(id).state === "auth",
     pinnedModel: pinnedSplit?.model || null,
   });
+  // Resolve the account default after failover so it belongs to the account that will run.
+  if (picked && planAccount(picked.provider)?.id === "codex") {
+    const effort = picked.effort || effortOf(providerConfig(picked.provider).reasoningEffort);
+    const row = modelCache.byProvider[picked.provider]?.find((m) => m.id === picked.model);
+    if (effort && row?.efforts?.length && !row.efforts.includes(effort)) {
+      return { ...picked, effort: row.defaultEffort || (row.efforts.includes("medium") ? "medium" : row.efforts[0]) };
+    }
+    if (effort) return { ...picked, effort };
+  }
   return picked || { provider: DEFAULT_PROVIDER, model: "auto", effort: null };
 }
 const accountName = (id) => accounts().find((a) => a.id === id)?.label || claudeEndpoint(id)?.label || (kindOf(id) === PROVIDER_CLAUDE ? "Claude" : id);
@@ -2056,7 +2065,9 @@ function updateEngineAccount(id, body) {
     next.baseUrl = body.baseUrl.trim();
   }
   if (kind === PROVIDER_OPENAI && typeof body.reasoningEffort === "string") {
-    if (!["", "low", "medium", "high", "xhigh"].includes(body.reasoningEffort)) return { status: 400, error: "invalid reasoning effort" };
+    if (body.reasoningEffort && (!effortOf(body.reasoningEffort) || (body.reasoningEffort === "max" && planAccount(id)?.id !== "codex"))) {
+      return { status: 400, error: "invalid reasoning effort" };
+    }
     next.reasoningEffort = body.reasoningEffort;
   }
   // This account's own fixed exit and clock (claude.mjs accountEgressEnv). Empty clears it back to
