@@ -42,7 +42,10 @@ ARG RTK_BASE=
 ENV RTK_BASE=$RTK_BASE
 COPY apps/server/scripts/fetch-rtk.mjs /fetch-rtk.mjs
 ENV NODE_USE_ENV_PROXY=1
-RUN : "$RTK_RETRY" && mkdir /out && node /fetch-rtk.mjs /out
+ARG EGRESS_PROXY=""
+RUN : "$RTK_RETRY" && mkdir /out \
+  && { [ -z "$EGRESS_PROXY" ] || HTTPS_PROXY="$EGRESS_PROXY" HTTP_PROXY="$EGRESS_PROXY" node /fetch-rtk.mjs /out; } \
+  && { [ -n "$(ls -A /out)" ] || node /fetch-rtk.mjs /out; }
 
 FROM ${NODE_SLIM} AS opencode
 ARG OPENCODE_RETRY=
@@ -50,18 +53,28 @@ ARG OPENCODE_BASE=
 ENV OPENCODE_BASE=$OPENCODE_BASE
 COPY apps/server/scripts/fetch-opencode.mjs /fetch-opencode.mjs
 ENV NODE_USE_ENV_PROXY=1
-RUN : "$OPENCODE_RETRY" && mkdir /out && node /fetch-opencode.mjs /out
+ARG EGRESS_PROXY=""
+RUN : "$OPENCODE_RETRY" && mkdir /out \
+  && { [ -z "$EGRESS_PROXY" ] || HTTPS_PROXY="$EGRESS_PROXY" HTTP_PROXY="$EGRESS_PROXY" node /fetch-opencode.mjs /out; } \
+  && { [ -n "$(ls -A /out)" ] || node /fetch-opencode.mjs /out; }
 
 # The vendors' own programs for the subscription engines with transport "cli" (providers/codex-cli.mjs,
 # providers/agy-acp.mjs): Codex's `codex app-server` and Google's `agy acp`. Best effort, pinned by checksum;
 # an empty /out leaves the image without them and the engine says how to install the program.
+# These four stages (rtk, opencode, codex, agy) download through EGRESS_PROXY when the build passes one, then
+# direct: on a box whose containers have no direct egress all four came out empty, BuildKit cached the empty
+# stage, and the image shipped without them for weeks (2026-12, «باینری codex نصب نیست»). A cached empty stage
+# is retried with --build-arg <NAME>_RETRY=<anything new>.
 FROM ${NODE_SLIM} AS codex
 ARG CODEX_RETRY=
 ARG CODEX_BASE=
 ENV CODEX_BASE=$CODEX_BASE
 COPY apps/server/scripts/fetch-codex.mjs /fetch-codex.mjs
 ENV NODE_USE_ENV_PROXY=1
-RUN : "$CODEX_RETRY" && mkdir /out && node /fetch-codex.mjs /out
+ARG EGRESS_PROXY=""
+RUN : "$CODEX_RETRY" && mkdir /out \
+  && { [ -z "$EGRESS_PROXY" ] || HTTPS_PROXY="$EGRESS_PROXY" HTTP_PROXY="$EGRESS_PROXY" node /fetch-codex.mjs /out; } \
+  && { [ -n "$(ls -A /out)" ] || node /fetch-codex.mjs /out; }
 
 FROM ${NODE_SLIM} AS agy
 ARG AGY_RETRY=
@@ -69,7 +82,10 @@ ARG AGY_BASE=
 ENV AGY_BASE=$AGY_BASE
 COPY apps/server/scripts/fetch-agy.mjs /fetch-agy.mjs
 ENV NODE_USE_ENV_PROXY=1
-RUN : "$AGY_RETRY" && mkdir /out && node /fetch-agy.mjs /out
+ARG EGRESS_PROXY=""
+RUN : "$AGY_RETRY" && mkdir /out \
+  && { [ -z "$EGRESS_PROXY" ] || HTTPS_PROXY="$EGRESS_PROXY" HTTP_PROXY="$EGRESS_PROXY" node /fetch-agy.mjs /out; } \
+  && { [ -n "$(ls -A /out)" ] || node /fetch-agy.mjs /out; }
 
 # Gemini Web engine (apps/server/src/gemini-web.mjs): github.com/ntthanh2603/gemini-web-to-api (MIT), a Go server
 # that exposes the signed-in gemini.google.com as OpenAI-shaped chat/image/video/music endpoints. Pinned to one
