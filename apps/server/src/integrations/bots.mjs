@@ -1,7 +1,10 @@
 import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { markdownToPlain, markdownToTelegramHtml, splitMarkdown, withAgentFooter } from "./format.mjs";
 import { PERSONA } from "../persona.mjs";
 import { withoutInertMarks, withoutInertMarksIn } from "../redact.mjs";
+import { parseFiles } from "../attachments.mjs";
 
 // Telegram and Bale speak the same Bot API; only the base URL and formatting differ.
 export const BOT_KINDS = {
@@ -90,6 +93,21 @@ export function parseAskCallback(data) {
   return null;
 }
 
+/** callback_data for a button that another process on this box sent with the bot's own token
+ * (an outside button): `x:<name>:<value>`. A tap by the owner is written down for that process
+ * (onTap → recordBotTap), which reads it from the data folder; the platform runs nothing for it. */
+export function parseTapCallback(data) {
+  const m = String(data || "").match(/^x:([a-z0-9-]{1,24}):([A-Za-z0-9_.-]{1,32})$/);
+  return m ? { name: m[1], value: m[2] } : null;
+}
+
+/** One line per tap in <dir>/<name>.jsonl (append-only), so a cron/systemd script can act on it. */
+export async function recordBotTap(dir, tap) {
+  await fs.mkdir(dir, { recursive: true });
+  const line = JSON.stringify({ at: new Date().toISOString(), value: tap.value, label: tap.label || "", chat: tap.chat, sender: tap.senderId ?? null, message: tap.messageId ?? null, bot: tap.integrationId });
+  await fs.appendFile(path.join(dir, `${tap.name}.jsonl`), `${line}\n`);
+}
+
 /** callback_data for the model menu: `m:<pick-id>:<i>` — a tap picks the i-th offered choice. */
 export function parseModelCallback(data) {
   const m = String(data || "").match(/^m:([a-f0-9]{6,16}):(\d+)$/i);
@@ -124,10 +142,13 @@ export function voiceType(media, path = "") {
 }
 // Telegram's getFile serves at most 20 MB; the speech service takes less (stt.mjs MAX_AUDIO_BYTES).
 const MAX_VOICE_BYTES = 15 * 1024 * 1024;
+// A document (Excel, PDF, zip…): Telegram's getFile limit.
+const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 
 // transcribe(bytes, type) → the words of a voice message (stt.mjs createTranscriber), or null when
 // this install has none: the speech service, not the agent's model, writes the voice down.
-export function createBotChannel({ integration, api, bridge, transcribe = null, log = console, webhookUrl = null, webhookSecret = null }) {
+export function createBotChannel({ integration, api, bridge, transcribe = null, onTap = null, log = console, webhookUrl = null, webhookSecret = null }) {
+  const seenUpdates = new Set();
   const { id } = integration;
   let stopped = false;
   let controller = null;
@@ -308,6 +329,38 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
       // The model menu's own buttons (parseModelCallback), before the question buttons below, which
       // ack and drop every callback they do not parse (or model taps would do nothing). The owner picks a model for
       // THIS conversation; the run in flight keeps its model, the next turn runs on the new one.
+      // An outside button (parseTapCallback): only the owner's tap counts, it is written down for the
+      // script that sent it, and the buttons leave the message so the owner sees the tap landed.
+      const outsideTap = update.callback_query && onTap ? parseTapCallback(update.callback_query.data) : null;
+      if (outsideTap) {
+        const query = update.callback_query;
+        const from = String(query.message?.chat?.id ?? query.from?.id);
+        const senderId = query.from?.id ?? null;
+        const ack = (text) => api.call("answerCallbackQuery", { callback_query_id: query.id, ...(text ? { text, show_alert: false } : {}) }).catch(() => {});
+        if (!paired().has(from) || (bridge.mayAnswerIn && !bridge.mayAnswerIn(id, from, senderId))) {
+          await ack("فقط صاحبِ ربات می‌تواند این دکمه را بزند");
+          return;
+        }
+        const messageId = query.message?.message_id ?? null;
+        const label = (query.message?.reply_markup?.inline_keyboard || []).flat().find((b) => b?.callback_data === query.data)?.text || "";
+        try {
+          await onTap({ integrationId: id, ...outsideTap, label, chat: from, senderId, messageId });
+        } catch (error) {
+          log.error?.(`[bots] ${id}: outside button ${outsideTap.name} not recorded: ${error.message}`);
+          await ack("ثبت نشد؛ دوباره بزن");
+          return;
+        }
+        await ack("✅ ثبت شد");
+        if (messageId != null) {
+          await api.call("editMessageText", {
+            chat_id: from,
+            message_id: messageId,
+            text: `${String(query.message?.text || "").slice(0, 3500)}\n\n☑️ زدید: ${label || "ثبت شد"}`,
+            reply_markup: { inline_keyboard: [] },
+          }).catch(() => {});
+        }
+        return;
+      }
       const chatTap = update.callback_query ? parseChatCallback(update.callback_query.data) : null;
       if (chatTap) {
         const query = update.callback_query;
@@ -422,6 +475,13 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
       }
       const message = update.message || update.edited_message;
       if (!message) return;
+      // Telegram sends a webhook update again when the answer is slow (a document download): the
+      // same update_id is handled once, or every file would reach the agent twice.
+      if (update.update_id != null) {
+        if (seenUpdates.has(update.update_id)) return;
+        seenUpdates.add(update.update_id);
+        if (seenUpdates.size > 500) seenUpdates.delete(seenUpdates.values().next().value);
+      }
       const from = String(message.chat.id);
       const text = String(message.text || message.caption || "").trim();
       // The bot answers in the sender's Telegram language: Persian for fa, English otherwise.
@@ -553,11 +613,38 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
         const file = await api.downloadFile(photo.file_id).catch(() => null);
         if (file) images.push({ mimeType: "image/jpeg", data: file.data.toString("base64") });
       }
+      // A document (an Excel, a PDF, a zip…) goes the way of a file in the web message box
+      // (attachments.mjs parseFiles): a PDF or text file inline, anything else saved under the chat
+      // and named to the agent by its path. It used to be dropped without a word.
+      const files = [];
+      const doc = message.document || null;
+      if (doc) {
+        const reply = { reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true } };
+        if (Number(doc.file_size) > MAX_DOCUMENT_BYTES) {
+          await sendText(from, say("📎 فایل بزرگ‌تر از ۲۰ مگابایت است؛ تلگرام اجازهٔ دریافتش را به ربات نمی‌دهد.", "📎 The file is over 20 MB; Telegram does not let a bot fetch it."), reply).catch(() => {});
+          if (!text) return;
+        } else {
+          try {
+            const file = await api.downloadFile(doc.file_id);
+            const name = doc.file_name || String(file.path || "").split("/").pop() || "file";
+            const parsed = parseFiles([{ name, mimeType: doc.mime_type || "application/octet-stream", data: file.data.toString("base64") }]);
+            if (parsed.error) {
+              await sendText(from, `📎 ${parsed.error}`, reply).catch(() => {});
+              if (!text) return;
+            } else files.push(...parsed.files);
+          } catch (error) {
+            log.warn?.(`[${integration.kind}] document not downloaded: ${error?.name || "error"}`);
+            await sendText(from, say("📎 فایل را نتوانستم دریافت کنم؛ دوباره بفرست.", "📎 Could not fetch the file; send it again."), reply).catch(() => {});
+            if (!text) return;
+          }
+        }
+      }
+
       const said = [text, heard ? `🎙 (وویس، تبدیل‌شده به متن) ${heard}` : ""].filter(Boolean).join("\n\n");
-      if (!said && !images.length) return;
+      if (!said && !images.length && !files.length) return;
       await api.call("sendChatAction", { chat_id: from, action: "typing" }).catch(() => {});
       await bridge.receive(id, from, {
-        text: said || "این تصویر را ببین.", images, title: message.chat.title || message.chat.first_name,
+        text: said || (files.length ? "این فایل را ببین." : "این تصویر را ببین."), images, files, title: message.chat.title || message.chat.first_name,
         // Who wrote it, and whether it is someone else's message passed on (manager.mjs ownerWroteIt).
         senderId: message.from?.id ?? null,
         // An inline bot's result (via_bot) was written by that bot, not by the sender.
