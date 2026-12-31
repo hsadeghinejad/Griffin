@@ -36,6 +36,19 @@ describe("codex-cli provider", () => {
     assert.equal(agent.agentId, "t1");
   });
 
+  it("keeps an MCP result's text parts apart, so the file card finds show_media's JSON summary", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-media"), dataDir, spawnImpl, env });
+    const events = [];
+    const run = await p.create({ cwd: dataDir, customTools: tools }).send("MEDIA", { onDelta: (d) => events.push(d.update) });
+    assert.deepEqual(await run.wait(), { status: "finished" });
+    const done = events.find((e) => e.type === "tool-call-completed" && e.toolCall.args.toolName === "show_media");
+    const content = done.toolCall.result.value.content;
+    assert.equal(content.length, 2, "two text parts; the image bytes stay out of the log");
+    assert.equal(JSON.parse(content[0].text).media.mediaId, "m1");
+    assert.equal(content[1].text, "<!doctype html>");
+    assert.equal(done.toolCall.result.value.isError, false);
+  });
+
   it("starts a new thread when Codex no longer has the one it was asked to resume", async () => {
     const p = createCodexCliProvider({ id: idOf("openai-t6"), dataDir, spawnImpl, env });
     const agent = p.resume("gone", { cwd: dataDir });
@@ -103,6 +116,35 @@ describe("codex-cli provider", () => {
   it("an isolated profile gets a read-only sandbox", async () => {
     const p = createCodexCliProvider({ id: idOf("openai-t4"), dataDir, securityProfile: SECURITY_ISOLATED, spawnImpl, env });
     assert.equal(p.securityProfile, SECURITY_ISOLATED);
+  });
+});
+
+describe("codex-cli plan usage", () => {
+  it("reads the 5-hour and weekly windows from account/rateLimits/read", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-usage1"), dataDir, spawnImpl, env });
+    assert.deepEqual(await p.usage(), {
+      provider: PROVIDER_OPENAI,
+      windows: [
+        { label: "5 ساعته", percentage: 37, resetAt: new Date(1798700000 * 1000).toISOString() },
+        { label: "هفتگی", percentage: 13, resetAt: new Date(1799200000 * 1000).toISOString() },
+      ],
+    });
+  });
+
+  it("falls back to the single-bucket view of an older app-server", async () => {
+    const { codexCliWindows } = await import("../src/providers/codex-cli.mjs");
+    assert.deepEqual(codexCliWindows({ rateLimits: { primary: { usedPercent: 5, windowDurationMins: 300, resetsAt: null }, secondary: null } }), [{ label: "5 ساعته", percentage: 5, resetAt: null }]);
+    assert.deepEqual(codexCliWindows(null), []);
+  });
+
+  it("reports the app-server's error instead of an empty panel", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-usage2"), dataDir, spawnImpl, env: { ...env, FAKE_RATE_LIMITS_FAIL: "1" } });
+    assert.match((await p.usage()).error, /not signed in/);
+  });
+
+  it("a key account has no ChatGPT plan to read", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-usage3"), dataDir, spawnImpl, env, apiKey: "sk-test", baseUrl: "https://site.test/v1" });
+    assert.equal(await p.usage(), null);
   });
 });
 

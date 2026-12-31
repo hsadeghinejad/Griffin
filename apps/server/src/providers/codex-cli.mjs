@@ -10,6 +10,7 @@ import { hardenedEnv } from "../claude-safety.mjs";
 import { accountEgressEnv } from "../account-egress.mjs";
 import { maskText } from "../redact.mjs";
 import { createTurnGate, gateAgent, maxTurnsFromEnv } from "./turn-gate.mjs";
+import { codexWindows } from "./plan-transports.mjs";
 
 // A ChatGPT/Codex subscription through OpenAI's own `codex app-server` (JSON-RPC on stdio) instead of
 // Griffin calling chatgpt.com/backend-api with the CLI's OAuth client. The binary signs in, refreshes and
@@ -307,14 +308,29 @@ export function createCodexCliAuth({ dataDir = "", binary = "", egressOf = () =>
 
 // ---------------------------------------------------------------- the provider
 
+/** account/rateLimits/read → the usage panel's windows, through the same reading as wham/usage (codexWindows):
+ *  the 5-hour and the weekly window, percent used and when each resets. The "codex" bucket first, then the
+ *  single-bucket view older app-servers answer with. */
+export function codexCliWindows(r) {
+  const snap = r?.rateLimitsByLimitId?.codex || r?.rateLimits || {};
+  const wham = (w) => (w && w.usedPercent != null ? { used_percent: w.usedPercent, limit_window_seconds: w.windowDurationMins != null ? Number(w.windowDurationMins) * 60 : null, reset_at: w.resetsAt ?? null } : null);
+  return codexWindows({ rate_limit: { primary_window: wham(snap.primary), secondary_window: wham(snap.secondary) } });
+}
+
 const limitCodes = new Set(["usageLimitExceeded", "rateLimitExceeded", "sessionBudgetExceeded", "serverOverloaded"]);
 const errorInfoName = (info) => (typeof info === "string" ? info : info && typeof info === "object" ? Object.keys(info)[0] || "" : "");
 
 const mcpTool = (name, args) => ({ type: "mcp", args: { providerIdentifier: "custom-user-tools", toolName: String(name || "tool"), args: args && typeof args === "object" ? args : {} } });
-const toolResult = (item) => ({
-  status: item.status === "failed" || item.error ? "error" : "success",
-  value: { content: [{ type: "text", text: maskText(typeof item.result === "string" ? item.result : JSON.stringify(item.result?.content ?? item.result ?? item.error ?? item.aggregatedOutput ?? "")) }] },
-});
+// An MCP result keeps its text parts as they are: Griffin's own tools put the JSON summary the web card and the
+// Telegram sender read first (show_media's { media }), the text for the model after it. Stringifying the whole
+// array into one part left that card a raw JSON dump (owner 2026-12-31, a ChatGPT chat's file preview).
+// Image bytes stay out of the log, as with Claude (claude-events normalizeToolResult).
+const toolResult = (item) => {
+  const status = item.status === "failed" || item.error ? "error" : "success";
+  const parts = Array.isArray(item.result?.content) ? item.result.content.filter((p) => p?.type === "text" && typeof p.text === "string") : [];
+  if (parts.length) return { status, value: { content: parts.map((p) => ({ type: "text", text: maskText(p.text) })), isError: status === "error" || Boolean(item.result?.isError) } };
+  return { status, value: { content: [{ type: "text", text: maskText(typeof item.result === "string" ? item.result : JSON.stringify(item.result?.content ?? item.result ?? item.error ?? item.aggregatedOutput ?? "")) }] } };
+};
 
 // Codex's own sandbox (workspace-write / read-only) needs bubblewrap + user namespaces. The Griffin container has neither
 // («bubblewrap is missing»: every shell command of the chat failed), and the container is already the isolation boundary,
@@ -539,6 +555,16 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
     defaultModel,
     listModels,
     health,
+    // The plan's windows, as Codex itself reads them for its /status (owner 2026-12-31: a codex-cli account showed no
+    // usage at all — the engine had no usage(), so the panel got null). A key account has no ChatGPT plan to read.
+    async usage() {
+      if (keyed) return null;
+      try {
+        return { provider: PROVIDER_OPENAI, windows: codexCliWindows(await server().request("account/rateLimits/read", {})) };
+      } catch (error) {
+        return { error: String(error?.message || error) };
+      }
+    },
     create: (options = {}) => gateAgent(makeAgent(options.agentId || null, options), turnGate),
     resume: (agentId, options = {}) => gateAgent(makeAgent(agentId, options), turnGate),
     resetSession: () => {},
