@@ -321,10 +321,16 @@ const limitCodes = new Set(["usageLimitExceeded", "rateLimitExceeded", "sessionB
 const errorInfoName = (info) => (typeof info === "string" ? info : info && typeof info === "object" ? Object.keys(info)[0] || "" : "");
 
 const mcpTool = (name, args) => ({ type: "mcp", args: { providerIdentifier: "custom-user-tools", toolName: String(name || "tool"), args: args && typeof args === "object" ? args : {} } });
-const toolResult = (item) => ({
-  status: item.status === "failed" || item.error ? "error" : "success",
-  value: { content: [{ type: "text", text: maskText(typeof item.result === "string" ? item.result : JSON.stringify(item.result?.content ?? item.result ?? item.error ?? item.aggregatedOutput ?? "")) }] },
-});
+// An MCP result keeps its text parts as they are: Griffin's own tools put the JSON summary the web card and the
+// Telegram sender read first (show_media's { media }), the text for the model after it. Stringifying the whole
+// array into one part left that card a raw JSON dump (owner 2026-12-31, a ChatGPT chat's file preview).
+// Image bytes stay out of the log, as with Claude (claude-events normalizeToolResult).
+const toolResult = (item) => {
+  const status = item.status === "failed" || item.error ? "error" : "success";
+  const parts = Array.isArray(item.result?.content) ? item.result.content.filter((p) => p?.type === "text" && typeof p.text === "string") : [];
+  if (parts.length) return { status, value: { content: parts.map((p) => ({ type: "text", text: maskText(p.text) })), isError: status === "error" || Boolean(item.result?.isError) } };
+  return { status, value: { content: [{ type: "text", text: maskText(typeof item.result === "string" ? item.result : JSON.stringify(item.result?.content ?? item.result ?? item.error ?? item.aggregatedOutput ?? "")) }] } };
+};
 
 // Codex's own sandbox (workspace-write / read-only) needs bubblewrap + user namespaces. The Griffin container has neither
 // («bubblewrap is missing»: every shell command of the chat failed), and the container is already the isolation boundary,

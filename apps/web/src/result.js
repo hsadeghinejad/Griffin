@@ -21,6 +21,16 @@ export function unwrapResult(part) {
   }
   if (Array.isArray(value?.content)) {
     const isError = Boolean(value.isError);
+    // The codex-cli engine stored a result's whole MCP content array as one text part before 2026-12-31, so
+    // the show_media card printed raw JSON; read such a part as the content it carries.
+    if (value.content.length === 1 && typeof value.content[0]?.text === "string" && value.content[0].text.startsWith('[{"type":"text"')) {
+      try {
+        const inner = JSON.parse(value.content[0].text);
+        if (Array.isArray(inner) && inner.length && inner.every((c) => c && typeof c.text === "string")) return unwrapResult({ ...part, result: { ...raw, value: { content: inner, isError } } });
+      } catch {
+        // not a stored content array; read it as it is
+      }
+    }
     // SDK delivers MCP text content as { text: { text } } (no "type"); tests/demo use { type, text }.
     const texts = value.content
       .map((c) => (typeof c.text === "string" ? c.text : typeof c.text?.text === "string" ? c.text.text : null))

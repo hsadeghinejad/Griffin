@@ -36,6 +36,19 @@ describe("codex-cli provider", () => {
     assert.equal(agent.agentId, "t1");
   });
 
+  it("keeps an MCP result's text parts apart, so the file card finds show_media's JSON summary", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-media"), dataDir, spawnImpl, env });
+    const events = [];
+    const run = await p.create({ cwd: dataDir, customTools: tools }).send("MEDIA", { onDelta: (d) => events.push(d.update) });
+    assert.deepEqual(await run.wait(), { status: "finished" });
+    const done = events.find((e) => e.type === "tool-call-completed" && e.toolCall.args.toolName === "show_media");
+    const content = done.toolCall.result.value.content;
+    assert.equal(content.length, 2, "two text parts; the image bytes stay out of the log");
+    assert.equal(JSON.parse(content[0].text).media.mediaId, "m1");
+    assert.equal(content[1].text, "<!doctype html>");
+    assert.equal(done.toolCall.result.value.isError, false);
+  });
+
   it("starts a new thread when Codex no longer has the one it was asked to resume", async () => {
     const p = createCodexCliProvider({ id: idOf("openai-t6"), dataDir, spawnImpl, env });
     const agent = p.resume("gone", { cwd: dataDir });

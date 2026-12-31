@@ -43,6 +43,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         note("item/agentMessage/delta", { itemId: "a", delta: "lo" });
         note("item/started", { item: { id: "c1", type: "mcpToolCall", server: "griffin", tool: "echo", arguments: { x: 1 }, status: "inProgress" } });
         note("item/completed", { item: { id: "c1", type: "mcpToolCall", server: "griffin", tool: "echo", arguments: { x: 1 }, status: "completed", result: { content: [{ type: "text", text: "hi" }] } } });
+        if (text === "MEDIA") note("item/started", { item: { id: "c2", type: "mcpToolCall", server: "griffin", tool: "show_media", arguments: { path: "a.html" }, status: "inProgress" } });
+        if (text === "MEDIA") note("item/completed", { item: { id: "c2", type: "mcpToolCall", server: "griffin", tool: "show_media", arguments: { path: "a.html" }, status: "completed", result: { content: [{ type: "text", text: JSON.stringify({ title: "پیش‌نمایش", media: { mediaId: "m1", mimeType: "text/html" } }) }, { type: "text", text: "<!doctype html>" }, { type: "image", data: "AAAA", mimeType: "image/png" }] } } });
         note("thread/tokenUsage/updated", { tokenUsage: { total: { inputTokens: 100, cachedInputTokens: 60, outputTokens: 7, reasoningOutputTokens: 0, totalTokens: 107 }, last: {} } });
         note("turn/completed", { turn: { id: "u1", status: "completed", items: [] } });
       }, 10);
