@@ -213,6 +213,8 @@ export function codexWindows(body) {
   return [rl.primary_window, rl.secondary_window]
     .filter((w) => w && w.used_percent != null)
     .map((w) => ({
+      // A stable id beside the Persian label: the engine card's bars name the 5-hour and weekly windows by it.
+      ...(Number(w.limit_window_seconds) === 18_000 ? { id: "five_hour" } : Number(w.limit_window_seconds) === 604_800 ? { id: "seven_day" } : {}),
       label: windowName(w.limit_window_seconds) || "سهمیه",
       percentage: Math.round(Number(w.used_percent)),
       resetAt: w.reset_at ? new Date(Number(w.reset_at) * 1000).toISOString() : w.reset_after_seconds != null ? new Date(Date.now() + Number(w.reset_after_seconds) * 1000).toISOString() : null,

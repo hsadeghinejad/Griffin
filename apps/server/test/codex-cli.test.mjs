@@ -125,15 +125,15 @@ describe("codex-cli plan usage", () => {
     assert.deepEqual(await p.usage(), {
       provider: PROVIDER_OPENAI,
       windows: [
-        { label: "5 ساعته", percentage: 37, resetAt: new Date(1798700000 * 1000).toISOString() },
-        { label: "هفتگی", percentage: 13, resetAt: new Date(1799200000 * 1000).toISOString() },
+        { id: "five_hour", label: "5 ساعته", percentage: 37, resetAt: new Date(1798700000 * 1000).toISOString() },
+        { id: "seven_day", label: "هفتگی", percentage: 13, resetAt: new Date(1799200000 * 1000).toISOString() },
       ],
     });
   });
 
   it("falls back to the single-bucket view of an older app-server", async () => {
     const { codexCliWindows } = await import("../src/providers/codex-cli.mjs");
-    assert.deepEqual(codexCliWindows({ rateLimits: { primary: { usedPercent: 5, windowDurationMins: 300, resetsAt: null }, secondary: null } }), [{ label: "5 ساعته", percentage: 5, resetAt: null }]);
+    assert.deepEqual(codexCliWindows({ rateLimits: { primary: { usedPercent: 5, windowDurationMins: 300, resetsAt: null }, secondary: null } }), [{ id: "five_hour", label: "5 ساعته", percentage: 5, resetAt: null }]);
     assert.deepEqual(codexCliWindows(null), []);
   });
 
