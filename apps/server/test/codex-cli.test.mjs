@@ -106,6 +106,35 @@ describe("codex-cli provider", () => {
   });
 });
 
+describe("codex-cli plan usage", () => {
+  it("reads the 5-hour and weekly windows from account/rateLimits/read", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-usage1"), dataDir, spawnImpl, env });
+    assert.deepEqual(await p.usage(), {
+      provider: PROVIDER_OPENAI,
+      windows: [
+        { label: "5 ساعته", percentage: 37, resetAt: new Date(1798700000 * 1000).toISOString() },
+        { label: "هفتگی", percentage: 13, resetAt: new Date(1799200000 * 1000).toISOString() },
+      ],
+    });
+  });
+
+  it("falls back to the single-bucket view of an older app-server", async () => {
+    const { codexCliWindows } = await import("../src/providers/codex-cli.mjs");
+    assert.deepEqual(codexCliWindows({ rateLimits: { primary: { usedPercent: 5, windowDurationMins: 300, resetsAt: null }, secondary: null } }), [{ label: "5 ساعته", percentage: 5, resetAt: null }]);
+    assert.deepEqual(codexCliWindows(null), []);
+  });
+
+  it("reports the app-server's error instead of an empty panel", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-usage2"), dataDir, spawnImpl, env: { ...env, FAKE_RATE_LIMITS_FAIL: "1" } });
+    assert.match((await p.usage()).error, /not signed in/);
+  });
+
+  it("a key account has no ChatGPT plan to read", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-usage3"), dataDir, spawnImpl, env, apiKey: "sk-test", baseUrl: "https://site.test/v1" });
+    assert.equal(await p.usage(), null);
+  });
+});
+
 describe("codex-cli sign-in (device code)", () => {
   it("starts, completes through the notification, and exposes the identity", async () => {
     const id = idOf("openai-t5");

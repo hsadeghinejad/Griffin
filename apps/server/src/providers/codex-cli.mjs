@@ -10,6 +10,7 @@ import { hardenedEnv } from "../claude-safety.mjs";
 import { accountEgressEnv } from "../account-egress.mjs";
 import { maskText } from "../redact.mjs";
 import { createTurnGate, gateAgent, maxTurnsFromEnv } from "./turn-gate.mjs";
+import { codexWindows } from "./plan-transports.mjs";
 
 // A ChatGPT/Codex subscription through OpenAI's own `codex app-server` (JSON-RPC on stdio) instead of
 // Griffin calling chatgpt.com/backend-api with the CLI's OAuth client. The binary signs in, refreshes and
@@ -307,6 +308,15 @@ export function createCodexCliAuth({ dataDir = "", binary = "", egressOf = () =>
 
 // ---------------------------------------------------------------- the provider
 
+/** account/rateLimits/read → the usage panel's windows, through the same reading as wham/usage (codexWindows):
+ *  the 5-hour and the weekly window, percent used and when each resets. The "codex" bucket first, then the
+ *  single-bucket view older app-servers answer with. */
+export function codexCliWindows(r) {
+  const snap = r?.rateLimitsByLimitId?.codex || r?.rateLimits || {};
+  const wham = (w) => (w && w.usedPercent != null ? { used_percent: w.usedPercent, limit_window_seconds: w.windowDurationMins != null ? Number(w.windowDurationMins) * 60 : null, reset_at: w.resetsAt ?? null } : null);
+  return codexWindows({ rate_limit: { primary_window: wham(snap.primary), secondary_window: wham(snap.secondary) } });
+}
+
 const limitCodes = new Set(["usageLimitExceeded", "rateLimitExceeded", "sessionBudgetExceeded", "serverOverloaded"]);
 const errorInfoName = (info) => (typeof info === "string" ? info : info && typeof info === "object" ? Object.keys(info)[0] || "" : "");
 
@@ -539,6 +549,16 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
     defaultModel,
     listModels,
     health,
+    // The plan's windows, as Codex itself reads them for its /status (owner 2026-12-31: a codex-cli account showed no
+    // usage at all — the engine had no usage(), so the panel got null). A key account has no ChatGPT plan to read.
+    async usage() {
+      if (keyed) return null;
+      try {
+        return { provider: PROVIDER_OPENAI, windows: codexCliWindows(await server().request("account/rateLimits/read", {})) };
+      } catch (error) {
+        return { error: String(error?.message || error) };
+      }
+    },
     create: (options = {}) => gateAgent(makeAgent(options.agentId || null, options), turnGate),
     resume: (agentId, options = {}) => gateAgent(makeAgent(agentId, options), turnGate),
     resetSession: () => {},

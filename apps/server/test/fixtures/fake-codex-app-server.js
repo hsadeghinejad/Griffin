@@ -49,6 +49,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       return;
     }
     case "account/logout": signedIn = false; return ok({});
+    case "account/rateLimits/read":
+      if (process.env.FAKE_RATE_LIMITS_FAIL === "1") return out({ id: m.id, error: { code: -32600, message: "not signed in" } });
+      return ok({ rateLimits: { primary: { usedPercent: 1, windowDurationMins: 300, resetsAt: 1 }, secondary: null }, rateLimitsByLimitId: { codex: { limitId: "codex", primary: { usedPercent: 37, windowDurationMins: 300, resetsAt: 1798700000 }, secondary: { usedPercent: 12.6, windowDurationMins: 10080, resetsAt: 1799200000 } } } });
     default: return out({ id: m.id, error: { code: -32601, message: `unknown ${m.method}` } });
   }
 });
