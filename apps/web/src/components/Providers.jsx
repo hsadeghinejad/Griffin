@@ -30,6 +30,7 @@ import { ProbeResult } from "./Setup.jsx";
 import { CustomEndpointCard, ZaiQuota } from "./PlanLimits.jsx";
 import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
 import { DEFAULT_ENGINE_EVENT } from "../engine-events.js";
+import { planQuotaRows, showsPlanQuota } from "../plan-quota.js";
 
 const DEFAULT_ENGINE_LABELS = new Set([
   "google antigravity",
@@ -504,10 +505,23 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
     setChecking(false);
   };
 
+  const planQuota = showsPlanQuota(p);
+  // A Codex account's windows are read live from its plan (owner 2026-12-31: the card showed no quota at all).
+  const readPlanQuota = useCallback(async () => {
+    const r = await api(`/api/providers/${p.id}/usage`, { method: "POST" });
+    return planQuotaRows(r?.usage);
+  }, [p.id]);
+  useEffect(() => {
+    if (!planQuota) return undefined;
+    let live = true;
+    readPlanQuota().then((next) => { if (live && next) setUsage(next); }, () => {});
+    return () => { live = false; };
+  }, [planQuota, readPlanQuota]);
+
   const refreshUsage = async () => {
     setLoadingUsage(true);
     try {
-      const r = await api(`/api/providers/${p.id}/usage`, { method: "POST" });
+      const r = planQuota ? { usage: await readPlanQuota() } : await api(`/api/providers/${p.id}/usage`, { method: "POST" });
       if (r?.usage) {
         setUsage(r.usage);
         toast.success(t("سهمیه به‌روزرسانی شد"));
@@ -741,8 +755,8 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
             </div>
           )}
 
-          {/* Claude 5h & 7d quota bars */}
-          {isPlainClaude && p.enabled && p.hasKey ? (
+          {/* 5h & 7d quota bars: Claude's from its account loads, a Codex plan's read live */}
+          {(isPlainClaude && p.enabled && p.hasKey) || planQuota ? (
             <div className="border-t border-border/50 pt-2.5">
               {usage?.rows?.length ? (
                 <div className="space-y-2">
