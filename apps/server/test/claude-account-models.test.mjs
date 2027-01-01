@@ -36,7 +36,7 @@ test("listModels asks Claude Code once, and falls back to the aliases when it do
   assert.equal(asked, 1, "cached");
   const silent = createClaudeProvider({ apiKey: ["sk-ant-oat", "01-x"].join(""), queryImpl: () => ({ supportedModels: () => new Promise(() => {}) }) });
   const aliases = await silent.listModels({ waitMs: 20 });
-  assert.deepEqual(aliases.map((m) => m.id).slice(0, 3), ["opus", "sonnet", "haiku"]);
+  assert.deepEqual(aliases.map((m) => m.id).slice(0, 4), ["opus", "claude-opus-5-6", "sonnet", "haiku"]);
   assert.ok(!aliases.some((m) => m.more));
 });
 
