@@ -499,9 +499,10 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
 
   const runs = runsOn(profile);
   const [pinnedAccount, pinnedId] = String(model || "").includes(":") ? model.split(/:(.*)/s) : [runs.provider || "cursor", model || ""];
-  const current = pinnedAccount;
-  // What the next run really uses when it is not the pinned model — the pinned account at its plan
-  // limit, its login refused, out of credit. Shown on the chip and at the top of the menu, so nobody
+  // Display the runtime engine without changing the selection or what the next send stores.
+  const current = route?.run?.provider || pinnedAccount;
+  // When the actual model differs from the pin, explain the change (the pinned account at its plan
+  // limit, its login refused, out of credit). Shown on the chip and at the top of the menu, so nobody
   // is left believing the chat runs the model they picked (owner 2026-11-28: «با اینکه مدل دیگه‌ای
   // انتخاب شده ولی با یک مدل خیلی ضعیف‌تر کار پیش می‌ره»). `route` = GET /api/chats/:id/route.
   const pin = pinnedOf(model);
@@ -509,15 +510,19 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   // The same model on another account of its kind IS the chosen model (keepPinnedModel): fine, no warning.
   const keptModel = moved && pin.model === route.run?.model;
   const otherModel = moved && !keptModel;
-  const account = accounts.find((a) => a.id === current);
+
   // Karsara skin: «Opus 5.5», as Karsara's menu writes it (the server's version label).
   // The chip writes the model as a person says it, as the menu does.
   const nameOf = (accountId, id) => {
     const row = models.find((m) => m.provider === accountId && m.id === id);
     return humanModelName(row || { id }, familyOf(accounts.find((a) => a.id === accountId), accountId));
   };
-  // Karsara has no «خودکار» on the chip: it names the model that will run (the agent's own).
-  const name = model ? nameOf(pinnedAccount, pinnedId) : labels && runs.model ? nameOf(runs.provider, runs.model) : t("خودکار");
+  const name = route?.run?.model && route.run.model !== "auto" ? nameOf(current, route.run.model)
+    : route?.run?.provider ? accountName(current, accounts, models)
+    : model ? nameOf(pinnedAccount, pinnedId) : labels && runs.model ? nameOf(runs.provider, runs.model) : t("خودکار");
+  const engineName = accountName(current, accounts, models);
+  const chipTitle = [name, name !== engineName && engineName, bad.has(current) && t(" — کلید این موتور رد شده"), moved && route.why].filter(Boolean).join(" · ");
+  const logo = route?.run?.provider && engineLogoId(accounts.find((a) => a.id === current));
   const infoOf = (id) => accounts.find((a) => a.id === id);
   const ready = (id) => {
     const info = infoOf(id);
@@ -816,13 +821,14 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
         <span onClick={() => onOpenChange(true)} className="inline-flex min-w-0 shrink-0">{<button
           type="button"
           aria-label={t("مدل: {name}", { name })}
-          title={`${name} · ${accountName(current, accounts, models)}${bad.has(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}
+          title={chipTitle}
           className={karsara ? "g-pill press inline-flex min-w-0 shrink-0 items-center gap-1" : "g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 max-w-48 px-1.5 text-xs"}
         >
+          {logo ? <EngineLogo id={logo} className="size-3.5" bare /> : null}
           {bad.has(current) ? <BadKeyDot /> : null}
           {otherModel ? <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
           {/* Karsara's chip has no sliding text: a swap caught mid-way left both names drawn over each other. */}
-          {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : karsara ? <span className="ltr min-w-0 truncate">{name}</span> : <SwapText text={name} className={model ? "ltr" : ""} />}
+          {!route?.run && (!data || !agentData) ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : karsara ? <span className="ltr min-w-0 truncate">{name}</span> : <SwapText text={name} className={model ? "ltr" : ""} />}
         </button>}</span>
         <NovaSheet open={open} onOpenChange={onOpenChange} title={t("انتخاب مدل")}>
           <div className="g-nova-model-sheet">
@@ -839,13 +845,14 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
         <button
           type="button"
           aria-label={t("مدل: {name}", { name })}
-          title={`${name} · ${accountName(current, accounts, models)}${bad.has(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}
+          title={chipTitle}
           className={karsara ? "g-pill press inline-flex min-w-0 shrink-0 items-center gap-1" : "g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 max-w-48 px-1.5 text-xs"}
         >
+          {logo ? <EngineLogo id={logo} className="size-3.5" bare /> : null}
           {bad.has(current) ? <BadKeyDot /> : null}
           {otherModel ? <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
           {/* Karsara's chip has no sliding text: a swap caught mid-way left both names drawn over each other. */}
-          {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : karsara ? <span className="ltr min-w-0 truncate">{name}</span> : <SwapText text={name} className={model ? "ltr" : ""} />}
+          {!route?.run && (!data || !agentData) ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : karsara ? <span className="ltr min-w-0 truncate">{name}</span> : <SwapText text={name} className={model ? "ltr" : ""} />}
         </button>
       </Popover.Trigger>
       <Popover.Portal>

@@ -7,7 +7,7 @@
 //   user.queue     { userEventId, state }   that queued message started (reached the agent) | dropped
 //   user (cont.)   { clientId? }            with the run's id: steered into that run (or the typed answer to its question)
 //   user.read      {}                        the engine took the steered message(s) into its next request
-//   run.started    { model }
+//   run.started    { model, provider? }
 //   run.phase      { phase, detail? }        connecting | retrying {attempt,max,status,delayMs} | limited {resetsAt,limitType} | working
 //   manifest       { changes }               the session's manifest (runId null) -> the running run's manifestChanges
 //   text           { text }                  raw delta, appended verbatim
@@ -75,6 +75,7 @@ function reduceMessages(messages, event) {
         status: "running",
         phase: "connecting",
         model: data.model || null,
+        ...(data.provider ? { provider: data.provider } : {}),
         ...(data.retry ? { retry: true } : {}),
         // Answered by the engine the owner moved the chat to at a plan limit (PLAN_FALLBACK=ask).
         ...(data.movedFrom && typeof data.movedFrom === "object" ? { fallback: { from: String(data.movedFrom.from || ""), ...(data.movedFrom.account ? { account: String(data.movedFrom.account) } : {}) } } : {}),

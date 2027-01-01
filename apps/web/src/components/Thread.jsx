@@ -23,7 +23,8 @@ import { agentMeta } from "../brand.js";
 import { pickSuggestions } from "../suggestions.js";
 import { toast } from "sonner";
 import { countProblem, dragHasFiles, formatBytes, isImageAttachment, overLimit } from "../attachments.js";
-import { api, navigate, reloadTimeline, usePolling } from "../api.js";
+import { displayRoute } from "../chat-route.js";
+import { api, navigate, refreshPolled, reloadTimeline, usePolling } from "../api.js";
 import { RESTORE_EVENT, editSend, retrySend, returnToBox, useRuntimeChat } from "../runtime.jsx";
 import { FAILED_LABEL, SENDING_LABEL } from "../outbox.js";
 import { parseQuoted, quoteStore } from "../quotes.js";
@@ -1531,11 +1532,14 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
   const next = useNextStep();
   // What was being typed in this chat comes back after a reload or a look at another chat
   // (draft.js). The composer is mounted once per chat, so this runs once per chat.
-  const { boxId: chatId, sendQuotes, settings: runSettings } = useRuntimeChat();
-  // What the next run really uses when the chat is pinned on a model whose own account is at its
-  // plan limit (GET /api/chats/:id/route): the picker says so instead of showing the pin as current.
-  const routePath = chatId && String(model || "").includes(":") ? `/api/chats/${chatId}/route` : null;
-  const route = usePolling(routePath, 60_000);
+  const { boxId: chatId, sendQuotes, settings: runSettings, activeEngine } = useRuntimeChat();
+  // Automatic chats can move between providers just like explicitly pinned ones.
+  const routePath = chatId ? `/api/chats/${chatId}/route` : null;
+  const prediction = usePolling(routePath, 60_000);
+  const route = displayRoute(activeEngine, prediction, model);
+  useEffect(() => {
+    if (routePath && !activeEngine) refreshPolled(routePath).catch(() => {});
+  }, [routePath, activeEngine, model, agent]);
   // What a note for later starts a new chat with: this composer's choices (notes.js noteBody).
   const laterOptions = { repo: runSettings?.repo ?? undefined, model: runSettings?.model, agent: runSettings?.agent, mode: runSettings?.mode, effort: runSettings?.effort, groupId: runSettings?.groupId || undefined };
   const boxText = useRef(composerText);
@@ -1787,7 +1791,8 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
       }`}
     />
   );
-  const runAccount = useRunAccount(model, agent);
+  const defaultAccount = useRunAccount(model, agent);
+  const runAccount = route?.run?.provider || defaultAccount;
   // «پیشنهاد پیام بعدی داخل کادر»: the suggestion as ghost text in the empty box (Tab takes it).
   const ghost = flags.nextGhost && next ? (
     <div className="pointer-events-none max-h-28 overflow-hidden px-1.5 py-2 text-start text-[15px] leading-7 text-muted-foreground [overflow-wrap:anywhere]" dir={chatDir(next)}>
