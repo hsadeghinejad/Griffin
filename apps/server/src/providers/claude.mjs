@@ -40,15 +40,19 @@ export const PROVIDER_CLAUDE = "claude";
 // the bundled CLI rejects a model newer than itself ("does not support this model;
 // version X+ required"), so these must name an id the SDK knows — bump them together with the SDK
 // version (check: grep -roE 'claude-(opus|sonnet)-[0-9-]+' node_modules/@anthropic-ai/claude-agent-sdk).
-// SDK 0.3.322 knows the 5-5 line and Fable 5.2 (CLI 2.1.321: «now the default Fable model»).
+// SDK 0.3.322 knows the 5-5 line and Fable 5.2 (CLI 2.1.321: «now the default Fable model»);
+// SDK 0.3.358 (CLI 2.1.358) adds Opus 5.6 and Sonnet 5.6. «opus» stays on 5.5: Opus 5.6 is its own row
+// in the menu (owner 2027-01-01), so chats and jobs on «opus» do not move without a choice.
 const MODEL_ALIAS = { opus: "claude-opus-5-5", fable: "claude-fable-5-2", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5" };
 export const resolveModel = (id) => MODEL_ALIAS[String(id || "").toLowerCase()] || id;
 
 // Claude Code's own default effort per model — from the model catalog baked into the bundled CLI
-// (SDK 0.3.322: grep its binary for `default_effort`). It is what a turn uses when Griffin sends no
+// (SDK 0.3.322: grep its binary for `default_effort`; the 5-6 rows from the effort docs' «default to medium» list). It is what a turn uses when Griffin sends no
 // effort, so the effort panel marks it «پیشنهادی». A model missing here falls back to "high", as
 // Claude Code does. Bump with the SDK, like MODEL_ALIAS.
 const DEFAULT_EFFORT = {
+  "claude-opus-5-6": "medium",
+  "claude-sonnet-5-6": "medium",
   "claude-opus-5-5": "medium",
   "claude-sonnet-5-5": "medium",
   "claude-haiku-5-5": "medium",
@@ -77,6 +81,7 @@ export function claudeModelList(env = process.env) {
   const fable = /^(1|true|on|yes)$/i.test(String(genv("CLAUDE_FABLE", "", env)));
   return [
     { id: "opus", name: "Claude Opus" },
+    { id: "claude-opus-5-6", name: "Claude Opus 5.6" },
     ...(fable ? [{ id: "fable", name: "Claude Fable" }] : []),
     { id: "sonnet", name: "Claude Sonnet" },
     { id: "haiku", name: "Claude Haiku" },
@@ -108,7 +113,7 @@ export function withCliModels(base, list) {
     const name = String(m.displayName || id).slice(0, 80);
     extra.push({ id, name, label: name, ...(m.description ? { description: String(m.description).slice(0, 120) } : {}), more: true });
   }
-  const order = ["opus", "fable", "sonnet", "haiku"];
+  const order = ["opus", "claude-opus-5-6", "fable", "sonnet", "haiku"];
   const rank = (m) => (order.includes(m.id) ? order.indexOf(m.id) : order.length);
   return [...main.sort((x, y) => rank(x) - rank(y)), ...extra];
 }
