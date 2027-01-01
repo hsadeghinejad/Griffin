@@ -11,10 +11,11 @@ const controls = read("../src/components/Controls.jsx");
 const thread = read("../src/components/Thread.jsx");
 const providers = read("../src/components/Providers.jsx");
 
-test("the composer asks the server what the chat really runs on and hands it to both pickers", () => {
+test("the composer asks the server what the chat really runs on and hands it to every picker", () => {
   const composer = thread.slice(thread.indexOf("function Composer("), thread.indexOf("function ComposerImage("));
   assert.match(composer, /\/api\/chats\/\$\{chatId\}\/route/, "the route of this chat is read");
-  assert.match(composer, /chatId && String\(model \|\| ""\)\.includes\(":"\)/, "…only for a chat pinned on a model");
+  assert.match(composer, /const routePath = chatId \? /, "automatic chats also follow the route");
+  assert.match(composer, /displayRoute\(activeEngine, prediction, model\)/);
   assert.match(composer, /usePolling\(routePath, 60_000\)/, "…once a minute, not on every render");
   const pickers = composer.match(/<ModelPicker\b[^>]*>/g) || [];
   assert.equal(pickers.length, 3, "the docked, the wide and the nova composer each have one");
@@ -24,6 +25,8 @@ test("the composer asks the server what the chat really runs on and hands it to 
 test("when the run is not the pinned model, the chip and the menu say which model runs and why", () => {
   const picker = controls.slice(controls.indexOf("export function ModelPicker("));
   assert.match(picker, /route = null \}\) \{/, "route is optional: other callers keep working");
+  assert.match(picker, /const current = route\?\.run\?\.provider \|\| pinnedAccount;/, "the chip follows the actual account");
+  assert.match(picker, /nameOf\(current, route\.run\.model\)/, "the visible text names the running model");
   assert.match(picker, /const pin = pinnedOf\(model\);/, "the pin is read from the chat's own model");
   assert.match(picker, /const otherModel = moved && !keptModel;/, "the same model on a sibling account is not a downgrade");
   assert.match(picker, /t\("اجرا: \{model\}", \{ model: route\.run\.model \}\)/, "the menu names the model that runs");

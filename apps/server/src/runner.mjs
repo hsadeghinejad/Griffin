@@ -897,7 +897,7 @@ export function createRunner({
     return typeof message === "string" ? `${note}\n\n${message}` : { ...message, text: `${note}\n\n${message?.text || ""}` };
   }
 
-  async function execute(chatId, entry, message) {
+  async function execute(chatId, entry, message, initialLabel) {
     const { runId } = entry;
     // Only what goes to the engine carries the note: a kept or fallback copy of this message is
     // the plain one, and gets a fresh note when it runs again.
@@ -925,6 +925,15 @@ export function createRunner({
         ...(l.model && l.model !== "auto" ? { model: { id: l.model } } : c.model ? { model: { id: c.model } } : {}),
         ...(l.effort ? { effort: l.effort } : {}),
       });
+      // Connecting can change the route after run.started. Report what is sent without
+      // starting another turn or rewriting the user's selection.
+      let displayed = initialLabel;
+      const showEngine = (provider, model) => {
+        if (entry.cancelRequested || active.get(chatId) !== entry) return;
+        if (displayed.provider === provider && displayed.model === model) return;
+        displayed = { provider, model };
+        emit("run.engine", displayed);
+      };
       const relabel = () => {
         const c = store.getChat(chatId) || chat;
         const l = runLabel(c);
@@ -932,6 +941,7 @@ export function createRunner({
           entry.provider = l.provider;
           runAccount.set(chatId, l.provider);
         }
+        showEngine(l.provider, l.model);
         return { model: undefined, effort: undefined, ...modelOptsOf(l, c) };
       };
       const connecting = startSdkRun(chat, sdkMessage, {
@@ -979,6 +989,7 @@ export function createRunner({
       // A further leg of the same run, in the same session: one answer for the colleague, one
       // run.finished for its readers.
       const goOn = async (text, modelOpts) => {
+        showEngine(entry.provider, modelOpts.model?.id || displayed.model);
         emit("run.phase", { phase: "connecting" });
         entry.tail = "";
         const next = await startSdkRun(store.getChat(chatId) || chat, text, {
@@ -1291,7 +1302,7 @@ export function createRunner({
       ...(limitMove ? { limitMove: true } : {}),
       ...(hopNow ? { movedFrom: { from: String(hopNow.from || ""), account: String(hopNow.account || "") } } : fallbackLabel(chatId, label.provider)),
     });
-    execute(chatId, entry, message);
+    execute(chatId, entry, message, label);
     return runId;
   }
 

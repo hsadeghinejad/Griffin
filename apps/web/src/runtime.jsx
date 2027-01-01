@@ -246,7 +246,10 @@ export function GriffinRuntime({ chatId, timeline, settings, kept = [], onError,
   // settings: what a new chat would start with (the composer's «بعداً» keeps it with the note).
   // The thread's chapter list (chat_chapter) for the floating table of contents.
   const chapters = useMemo(() => collectChapters(messages), [messages]);
-  const runtimeChat = useMemo(() => ({ chatId, boxId, sendQuotes, settings, chapters }), [chatId, boxId, sendQuotes, settings, chapters]);
+  // Keep this stable across text deltas. Both restored and streaming runs use the same timeline.
+  const activeEngine = useMemo(() => isRunning ? { provider: lastRun.provider, model: lastRun.model } : null,
+    [isRunning, lastRun?.provider, lastRun?.model]);
+  const runtimeChat = useMemo(() => ({ chatId, boxId, sendQuotes, settings, chapters, activeEngine }), [chatId, boxId, sendQuotes, settings, chapters, activeEngine]);
   return (
     <RuntimeChat.Provider value={runtimeChat}>
       <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>

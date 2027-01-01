@@ -98,6 +98,8 @@ test("runner: an upgrade asked on the light model goes on in the same run on the
   // What the light model wrote after asking is not the answer.
   const run = lastRun(foldEvents(events).messages);
   assert.equal(finalText(run), "strong answer");
+  assert.equal(run.provider, "claude");
+  assert.equal(run.model, "opus");
   assert.equal(upgrades.isUpgraded(chat.id), false, "the next message starts light");
 });
 

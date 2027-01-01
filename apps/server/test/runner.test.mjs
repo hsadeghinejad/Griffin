@@ -1100,6 +1100,9 @@ test("the model sent follows the route at send time, not the label taken before 
   const { runId } = await runner.send(chat.id, { text: "سلام" });
   await until(() => store.eventsAfter(chat.id).some((e) => e.type === "run.finished" && e.runId === runId));
   assert.deepEqual(sent, ["gpt-6.2-astra"]);
+  const changes = store.eventsAfter(chat.id).filter((event) => event.type === "run.engine");
+  assert.deepEqual(changes.map((event) => event.data), [route]);
+  assert.equal(changes[0].runId, runId);
   store.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
