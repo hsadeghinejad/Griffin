@@ -22,6 +22,27 @@ test("prune keeps the newest few and one per day for a week", () => {
   assert.ok(!gone.has("other.txt"));
 });
 
+test("BACKUP_DAYS limits the one-a-day rule; 0 leaves only BACKUP_KEEP", () => {
+  const nightly = [];
+  for (let d = 1; d <= 9; d++) nightly.push(`griffin-202701${String(d).padStart(2, "0")}T050000Z.sqlite.gz`);
+  const keptWith = (opts) => { const gone = new Set(toPrune(nightly, opts)); return nightly.filter((n) => !gone.has(n)); };
+  assert.deepEqual(keptWith({ keep: 3, days: 3 }), nightly.slice(-3));
+  assert.deepEqual(keptWith({ keep: 2, days: 0 }), nightly.slice(-2));
+  assert.equal(keptWith({ keep: 3 }).length, 7);
+});
+
+test("the BACKUP_DAYS setting reaches status: empty or bad = 7, 0 allowed", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-backup-"));
+  const store = { getKv: () => null };
+  const daysFor = (days) => createBackups({ store, dbFile: path.join(dir, "x.sqlite"), dataDir: dir, config: () => ({ days }), log: {} }).status().days;
+  assert.equal(daysFor(""), 7);
+  assert.equal(daysFor(undefined), 7);
+  assert.equal(daysFor("3"), 3);
+  assert.equal(daysFor("0"), 0);
+  assert.equal(daysFor("-2"), 7);
+  assert.equal(daysFor("x"), 7);
+});
+
 test("a backup is a gzipped, checked copy that reopens with the chats", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-backup-"));
   const dbFile = path.join(dir, "griffin.sqlite");

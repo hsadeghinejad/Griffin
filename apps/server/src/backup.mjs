@@ -4,7 +4,7 @@
 // 2026-11-04: «بکاپا رو کلا ببر شبا») a worker thread (backup-worker.mjs) takes an online copy with
 // VACUUM INTO, checks it, and writes <dir>/griffin-<UTC stamp>.sqlite.gz (0600).
 // <dir> = BACKUP_DIR, default <data>/backups — point it at another disk/mount to survive this one.
-// Kept: the newest BACKUP_KEEP (default 8) plus the newest of each of the last 7 days.
+// Kept: the newest BACKUP_KEEP (default 8) plus the newest of each of the last BACKUP_DAYS days (default 7; 0 = only BACKUP_KEEP).
 // Restore: stop the app, keep the old file aside, `gunzip -c <backup> > <data>/griffin.sqlite`
 // (remove any griffin.sqlite-wal/-shm next to it), start the app.
 // Off the machine: with `offsite` (backup-offsite.mjs) set up, each backup is also sent to S3.
@@ -39,6 +39,13 @@ export function toPrune(names, { keep = 8, days = 7 } = {}) {
   return sorted.filter((n) => !kept.has(n));
 }
 
+// BACKUP_DAYS: empty or not a whole number = 7; 0 turns the one-a-day rule off.
+const daysOf = (v) => {
+  const raw = String(v ?? "").trim();
+  const n = Number(raw);
+  return raw && Number.isInteger(n) && n >= 0 ? n : 7;
+};
+
 export function createBackups({ store, dbFile, dataDir, config = () => ({}), offsite = null, now = () => Date.now(), log = console }) {
   let running = null;
   let sending = null;
@@ -49,6 +56,7 @@ export function createBackups({ store, dbFile, dataDir, config = () => ({}), off
     return {
       hour: raw === "off" ? null : raw && Number.isInteger(hour) && hour >= 0 && hour < 24 ? hour : DEFAULT_HOUR,
       keep: Math.max(1, Number(c.keep) || 8),
+      days: daysOf(c.days),
       dir: c.dir || path.join(dataDir, "backups"),
     };
   };
@@ -69,13 +77,13 @@ export function createBackups({ store, dbFile, dataDir, config = () => ({}), off
   }
 
   function status() {
-    const { hour, dir, keep } = settings();
+    const { hour, dir, keep, days } = settings();
     let last = null;
     try {
       last = JSON.parse(store.getKv("backup:last") || "null");
     } catch {}
     const files = list();
-    return { enabled: hour != null, hour, everyHours: hour != null ? EVERY_HOURS : 0, keep, dir, running: Boolean(running), last, newest: files[0] || null, files, offsite: offsite ? { ...offsite.status(), sending: Boolean(sending) } : null };
+    return { enabled: hour != null, hour, everyHours: hour != null ? EVERY_HOURS : 0, keep, days, dir, running: Boolean(running), last, newest: files[0] || null, files, offsite: offsite ? { ...offsite.status(), sending: Boolean(sending) } : null };
   }
 
   function dbBytes() {
@@ -101,7 +109,7 @@ export function createBackups({ store, dbFile, dataDir, config = () => ({}), off
   }
 
   async function once() {
-    const { dir, keep: keepN } = settings();
+    const { dir, keep: keepN, days } = settings();
     const started = now();
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     // A restart in the middle of a backup leaves its copy behind (nearly the database's whole size).
@@ -130,7 +138,7 @@ export function createBackups({ store, dbFile, dataDir, config = () => ({}), off
     });
     if (!result.ok) throw new Error(result.error);
     fs.renameSync(part, final);
-    for (const old of toPrune(fs.readdirSync(dir), { keep: keepN })) fs.rmSync(path.join(dir, old), { force: true });
+    for (const old of toPrune(fs.readdirSync(dir), { keep: keepN, days })) fs.rmSync(path.join(dir, old), { force: true });
     if (keep) sendOff(keep, dir);
     return { ...result, file: name, ms: now() - started };
   }
