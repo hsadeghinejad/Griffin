@@ -3673,7 +3673,7 @@ if (genv("DEMO") !== "1") {
 hookConsoleErrors();
 const backups = createBackups({
   store, dbFile: resolveDbPath(DATA), dataDir: DATA,
-  config: () => ({ hour: genv("BACKUP_HOUR", genv("BACKUP_EVERY_HOURS", "") === "0" ? "off" : ""), keep: genv("BACKUP_KEEP", "8"), dir: genv("BACKUP_DIR", "") }),
+  config: () => ({ hour: genv("BACKUP_HOUR", genv("BACKUP_EVERY_HOURS", "") === "0" ? "off" : ""), keep: genv("BACKUP_KEEP", "8"), days: genv("BACKUP_DAYS", ""), dir: genv("BACKUP_DIR", "") }),
   offsite: createOffsite({
     store, dataDir: DATA, dbFile: resolveDbPath(DATA),
     url: () => genv("BACKUP_S3_URL", ""),
